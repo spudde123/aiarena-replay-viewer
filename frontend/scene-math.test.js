@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import * as THREE from 'three';
+import {
+  blendRows,
+  clippedFootprint,
+  decodeGrid,
+  glyphColor,
+  glyphHeight,
+  glyphKind,
+  padOutline,
+  renderWorld,
+  stateHint,
+  terrainGeometry,
+  world,
+} from './scene-math.js';
+
+const row = (tag, x = 1) => [tag, 48, 1, x, 2, 14, 0.5, 0, 1, 1, 0];
+test('utility bots use fixed neutral colors without changing other team/resource colors', () => {
+  assert.equal(glyphColor('LabBot', '#ff0000', 5), '#b9a16b');
+  assert.equal(glyphColor('Lab_Bot', '#0000ff', 5), '#b9a16b');
+  assert.equal(glyphColor('CleaningBot', '#ff0000', 5), '#c3c8cb');
+  assert.equal(glyphColor('CleaningBot', null, 5), '#c3c8cb');
+  assert.equal(glyphColor('Marine', '#ff0000', 0), '#ff0000');
+  assert.equal(glyphColor('VespeneGeyser', null, 4), '#70b48d');
+  assert.equal(glyphColor('MineralField', null, 3), '#65bcea');
+  assert.equal(glyphColor('Unknown', null, 5), '#7a8790');
+});
+test('ground pads draw only perimeter strips, never a filled center or diagonal', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(padOutline(), 3),
+  );
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.updateMatrixWorld(true);
+  const hits = (x, z) =>
+    new THREE.Raycaster(
+      new THREE.Vector3(x, 5, z),
+      new THREE.Vector3(0, -1, 0),
+    ).intersectObject(mesh).length;
+  assert.equal(hits(0, 0), 0);
+  assert.equal(hits(0.5, 0.5), 0);
+  for (const [x, z] of [
+    [0.98, 0],
+    [-0.98, 0],
+    [0, 0.98],
+    [0, -0.98],
+  ]) {
+    assert.ok(hits(x, z) > 0);
+  }
+  assert.equal(hits(1.1, 0), 0);
+  assert.equal(padOutline().length, 72);
+  assert.throws(() => padOutline(0));
+  assert.throws(() => padOutline(NaN));
+  material.dispose();
+  geometry.dispose();
+});
+test('grid dimensions, byte count and bottom-left layout', () => {
+  assert.deepEqual(
+    [
+      ...decodeGrid({
+        width: 2,
+        height: 2,
+        data: btoa('\x01\x02\x03\x04'),
+        encoding: 'u8-base64',
+        origin: 'bottom_left',
+      }),
+    ],
+    [1, 2, 3, 4],
+  );
+  assert.throws(() => decodeGrid({ width: 2048, height: 1 }));
+  assert.throws(() =>
+    decodeGrid({
+      width: 2,
+      height: 2,
+      data: 'AA==',
+      encoding: 'u8-base64',
+      origin: 'bottom_left',
+    }),
+  );
+});
+test('six-cell rock outline leaves four whole corner cells out', () => {
+  const p = clippedFootprint();
+  const area =
+    Math.abs(
+      p.reduce((sum, [x, y], i) => {
+        const [nx, ny] = p[(i + 1) % p.length];
+        return sum + x * ny - y * nx;
+      }, 0),
+    ) / 2;
+  assert.ok(Math.abs(area * 36 - 32) < 1e-9);
+  assert.equal(p.length, 12);
+});
+test('town hall mask leaves 21 cells and cuts entire corner cells', () => {
+  const points = clippedFootprint(5);
+  const area =
+    Math.abs(
+      points.reduce((sum, [x, y], i) => {
+        const [nx, ny] = points[(i + 1) % points.length];
+        return sum + x * ny - y * nx;
+      }, 0),
+    ) / 2;
+  assert.ok(Math.abs(area * 25 - 21) < 1e-9);
+  const shape = new THREE.Shape();
+  points.forEach(([x, y], i) => {
+    if (i) {
+      shape.lineTo(x, y);
+    } else {
+      shape.moveTo(x, y);
+    }
+  });
+  shape.closePath();
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 1,
+    bevelEnabled: false,
+  });
+  geometry.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  mesh.scale.set(5, 1, 5);
+  mesh.updateMatrixWorld();
+  const ray = new THREE.Raycaster();
+  for (const [x, z] of [
+    [-2, -2],
+    [-2, 2],
+    [2, -2],
+    [2, 2],
+  ]) {
+    ray.set(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0));
+    assert.equal(ray.intersectObject(mesh).length, 0);
+  }
+  for (const [x, z] of [
+    [0, 0],
+    [-2, 0],
+    [2, 0],
+    [0, 2],
+  ]) {
+    ray.set(new THREE.Vector3(x, 10, z), new THREE.Vector3(0, -1, 0));
+    assert.ok(ray.intersectObject(mesh).length > 0);
+  }
+  geometry.dispose();
+  mesh.material.dispose();
+});
+test('ground-level modes use pads/rings and do not flatten unfinished tumors', () => {
+  const pad = row('depot');
+  pad[10] = 4 | 32;
+  const tumor = row('tumor');
+  tumor[10] = 4 | 32 | 256;
+  const pending = row('pending');
+  pending[10] = 4 | 2 | 256;
+  pending[9] = 0.5;
+  assert.equal(glyphKind(pad[10], true), 7);
+  assert.equal(glyphHeight(pad, 7), 0.04);
+  assert.equal(glyphKind(tumor[10], true), 8);
+  assert.equal(glyphKind(pending[10], true), 1);
+  assert.ok(glyphHeight(pending, 1) > 0.04);
+  assert.equal(glyphKind(2, true), 8);
+  assert.equal(glyphKind(4 | 1, true, [1, 'townhall']), 2);
+  assert.equal(glyphKind(4 | 128, true), 0);
+  const active = row('active');
+  active[10] = 4 | 64;
+  assert.equal(glyphHeight(active, 1), 0.3);
+  assert.match(stateHint(active[10]), /not assumed/);
+  assert.equal(glyphKind(4, true, [1, 'townhall']), 9);
+});
+test('unbuildable details are flat regardless of neutral/structure classification', () => {
+  const detail = row('plate');
+  detail[10] = 512 | 4;
+  detail[5] = -2;
+  detail[3] = detail[4] = 0.5;
+  const terrain = {
+    heights: { width: 1, height: 1 },
+    height_scale: 1,
+    height_offset: 0,
+  };
+  assert.equal(glyphKind(detail[10], false), 10);
+  assert.equal(glyphHeight(detail, 10), 0.04);
+  assert.equal(renderWorld(detail, terrain, new Uint8Array([14]))[1], 14.04);
+  assert.equal(detail[5], -2);
+  assert.match(stateHint(detail[10]), /placement, not walking/);
+  assert.equal(glyphKind(4, false), 1); // ordinary structures are not flattened
+});
+test('ground markers sit on the block surface without altering raw positions', () => {
+  const r = row('burrow');
+  r[3] = r[4] = 0.5;
+  r[5] = -2;
+  r[10] = 2;
+  const terrain = {
+    heights: { width: 2, height: 2 },
+    height_scale: 1,
+    height_offset: 0,
+  };
+  assert.equal(
+    renderWorld(r, terrain, new Uint8Array([14, 14, 14, 14]))[1],
+    14.04,
+  );
+  assert.equal(r[5], -2);
+  r[10] = 1 | 4;
+  assert.equal(
+    renderWorld(r, terrain, new Uint8Array([14, 14, 14, 14]))[1],
+    15.5,
+  );
+  assert.equal(glyphHeight(r, 2), 1.2);
+  r[10] = 128 | 4;
+  r[9] = 1;
+  assert.equal(glyphHeight(r, 0), 1);
+});
+test('resource structures, neutral IDs and owned refineries use distinct glyphs', () => {
+  assert.equal(glyphKind(4 | 8, false), 3);
+  assert.equal(glyphKind(4 | 16, false), 4);
+  assert.equal(glyphKind(4 | 16, true), 1);
+  assert.equal(glyphKind(0, false), 5);
+  assert.equal(glyphKind(0, true), 0);
+  assert.equal(glyphKind(1, true), 2);
+  assert.equal(glyphKind(4, false, [1, 'clipped']), 6);
+});
+test('SC2 coordinates preserve vertical height and north orientation', () => {
+  assert.deepEqual(world(row('9007199254740993')), [1, 14, -2]);
+});
+test('interpolation preserves exact tags, holds health and lifecycle to boundary', () => {
+  const a = row('9007199254740993');
+  const b = row('9007199254740993', 3);
+  b[8] = 0.5;
+  const newborn = row('new');
+  const result = blendRows([a, row('dead')], [b, newborn], 0.5, true);
+  assert.equal(result[0][0], '9007199254740993');
+  assert.equal(result[0][3], 2);
+  assert.equal(result[0][8], 1);
+  assert.equal(result[1][0], 'dead');
+  assert.equal(result.length, 2);
+  assert.deepEqual(blendRows([a], [b, newborn], 1, true), [b, newborn]);
+  assert.deepEqual(blendRows([a], [b], 0, false), [b]);
+});
+test('teleports and morphs do not make invented motion', () => {
+  const a = row('a');
+  const b = row('a', 50);
+  assert.equal(blendRows([a], [b], 0.5, true)[0][3], 1);
+  b[3] = 3;
+  b[1] = 105;
+  const morph = blendRows([a], [b], 0.5, true)[0];
+  assert.equal(morph[1], 48);
+  assert.equal(morph[3], a[3]);
+});
+test('flat cells and vertical cliff faces, normals wind upward', () => {
+  const flat = terrainGeometry(new Uint8Array([1, 1]), 2, 1, 1, 0);
+  assert.equal(flat.positions.length, 36);
+  const cliff = terrainGeometry(new Uint8Array([1, 3]), 2, 1, 1, 0);
+  assert.equal(cliff.positions.length, 54);
+  assert.deepEqual(
+    cliff.positions.slice(0, 9).map((v) => v || 0),
+    [0, 1, 0, 1, 1, 0, 1, 1, -1],
+  );
+});

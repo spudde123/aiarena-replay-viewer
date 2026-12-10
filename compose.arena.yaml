@@ -1,0 +1,8 @@
+# Optional override: use the AI Arena queue instead of the local replay picker.
+services:
+  viewer:
+    command: ["arena", "--sc2", "/opt/StarCraftII", "--data-dir", "/data", "--host", "0.0.0.0"]
+    environment:
+      AI_ARENA_TOKEN: ${AI_ARENA_TOKEN:?Set AI_ARENA_TOKEN for the arena lobby}
+      SECRET_WORD: ${SECRET_WORD:?Set SECRET_WORD for the arena lobby}
+      END_MATCH_SECRET_WORD: ${END_MATCH_SECRET_WORD:-}

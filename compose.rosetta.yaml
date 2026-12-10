@@ -1,0 +1,12 @@
+# Optional: see docs/docker.md before using this on Apple Silicon.
+services:
+  viewer:
+    environment:
+      SC2_ROSETTA_PRELOAD: /opt/alignmutex.so
+    volumes:
+      - type: bind
+        source: ${SC2_ROSETTA_LIB:?Set SC2_ROSETTA_LIB to the Linux amd64 alignmutex.so}
+        target: /opt/alignmutex.so
+        read_only: true
+        bind:
+          create_host_path: false

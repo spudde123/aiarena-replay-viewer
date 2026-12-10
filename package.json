@@ -1,0 +1,18 @@
+{
+  "name": "sc2-remote-viewer-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild frontend/tactical.js --bundle --format=iife --target=es2022 --minify --legal-comments=none --outfile=src/sc2_remote_viewer/static/tactical.bundle.js && node -e \"require('fs').copyFileSync('node_modules/three/LICENSE','src/sc2_remote_viewer/static/three-LICENSE.txt')\"",
+    "check": "biome check",
+    "format": "biome check --write",
+    "test": "node --test frontend/*.test.js"
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "esbuild": "0.28.2"
+  }
+}

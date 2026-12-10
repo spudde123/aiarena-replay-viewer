@@ -1,0 +1,207 @@
+"""Server-only AI Arena lookup and bounded, atomic replay cache downloads."""
+
+import asyncio
+import base64
+import json
+import logging
+import os
+import stat
+import tempfile
+from pathlib import Path
+from urllib.parse import urljoin, urlsplit
+
+import aiohttp
+
+from .lobby import match_id as validate_match_id
+from .sc2_adapter import replay_version
+
+GRAPHQL = "https://aiarena.net/graphql/"
+MAX_REPLAY = 64 * 1024 * 1024
+DEFAULT_CACHE_MB = 200
+log = logging.getLogger(__name__)
+QUERY = """query Replay($id: ID!) {
+  node(id: $id) { ... on MatchType {
+    databaseId map { name } result { replayFile }
+  } }
+}"""
+
+
+def replay_url(value):
+    """Never forward the API token or follow upstream URLs to arbitrary hosts."""
+    url = urlsplit(value)
+    host = url.hostname or ""
+    if (
+        url.scheme != "https"
+        or url.username
+        or url.password
+        or url.port not in (None, 443)
+        or not (
+            host == "aiarena.net" or host.endswith(".s3.eu-central-1.amazonaws.com")
+        )
+    ):
+        raise ValueError("AI Arena returned an unsupported replay download host")
+    return value
+
+
+async def read_limited(response, limit):
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        body.extend(chunk)
+        if len(body) > limit:
+            raise ValueError("AI Arena response exceeded the size limit")
+    return bytes(body)
+
+
+class ArenaClient:
+    def __init__(
+        self,
+        directory: Path,
+        token: str,
+        *,
+        cache_limit_bytes=DEFAULT_CACHE_MB * 1_000_000,
+    ):
+        if type(cache_limit_bytes) is not int or cache_limit_bytes <= 0:
+            raise ValueError("Replay cache threshold must be a positive byte count")
+        self.directory, self.token = directory, token
+        self.cache_limit_bytes = cache_limit_bytes
+        self.http: aiohttp.ClientSession | None = None
+
+    async def start(self):
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.http = aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=90, connect=15, sock_read=30)
+        )
+
+    async def close(self):
+        if self.http:
+            await self.http.close()
+
+    async def resolve(self, match_id: str):
+        validate_match_id(match_id)
+        path = self.directory / f"{match_id}.SC2Replay"
+        if path.is_symlink():
+            raise ValueError("Replay cache entry must not be a symlink")
+        if path.is_file():
+            try:
+                if not 0 < path.stat().st_size <= MAX_REPLAY:
+                    raise ValueError("Invalid cache size")
+                await asyncio.to_thread(replay_version, path)
+                return path  # Cache is authoritative; no API request needed.
+            except Exception:
+                path.unlink()  # Invalid/partial cache must not poison future requests.
+        if not self.token:
+            raise ValueError("AI Arena access is not configured on this server")
+        try:
+            return await self._download(match_id, path)
+        except (aiohttp.ClientError, TimeoutError) as exc:
+            raise ValueError("AI Arena lookup/download failed or timed out") from exc
+
+    def _prune_cache(self):
+        """One batch per download; only canonical numeric, regular replay files."""
+        files = []
+        for path in self.directory.glob("*.SC2Replay"):
+            try:
+                identifier = int(validate_match_id(path.stem))
+            except ValueError:
+                continue
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files.append((identifier, path, info.st_size))
+        if sum(size for _, _, size in files) <= self.cache_limit_bytes:
+            return
+        removed = 0
+        for _, path, _ in sorted(files, key=lambda entry: entry[0])[:10]:
+            path.unlink(missing_ok=True)
+            removed += 1
+        log.info(
+            "Replay cache above %s bytes; deleted %s lowest-ID replays",
+            self.cache_limit_bytes,
+            removed,
+        )
+
+    async def _download(self, match_id, path):
+        http = self.http
+        if http is None:
+            raise RuntimeError("AI Arena client is not started")
+        relay_id = base64.b64encode(f"MatchType:{match_id}".encode()).decode()
+        async with http.post(
+            GRAPHQL,
+            headers={"Authorization": f"Token {self.token}"},
+            json={"query": QUERY, "variables": {"id": relay_id}},
+            allow_redirects=False,
+        ) as response:
+            if response.status != 200:
+                raise ValueError(f"AI Arena lookup failed (HTTP {response.status})")
+            body = await read_limited(response, 1024 * 1024)
+            try:
+                payload = json.loads(body)
+                match = (payload.get("data") or {}).get("node")
+                if payload.get("errors"):
+                    raise ValueError("AI Arena could not resolve this match")
+                if not match or str(match["databaseId"]) != match_id:
+                    raise ValueError("Match was not found on AI Arena")
+                url = (match.get("result") or {}).get("replayFile")
+                if not url:
+                    raise ValueError("Match has no downloadable replay yet")
+                if not isinstance(url, str):
+                    raise ValueError("AI Arena returned an invalid replay URL")
+            except (
+                KeyError,
+                TypeError,
+                AttributeError,
+                json.JSONDecodeError,
+                UnicodeDecodeError,
+            ) as exc:
+                raise ValueError("AI Arena returned an invalid match response") from exc
+        # Only prune once a real downloadable replay is confirmed. Cache hits and
+        # failed lookups do not delete anything; the lobby has closed the prior engine.
+        replay_url(url)
+        try:
+            await asyncio.to_thread(self._prune_cache)
+        except OSError as exc:
+            raise ValueError(
+                "Cannot clean replay cache; check server storage permissions"
+            ) from exc
+        descriptor, filename = tempfile.mkstemp(prefix=".download-", dir=self.directory)
+        temp = Path(filename)
+        try:
+            with os.fdopen(descriptor, "wb") as output:
+                for _ in range(5):
+                    replay_url(url)
+                    async with http.get(url, allow_redirects=False) as response:
+                        if response.status in {301, 302, 303, 307, 308}:
+                            url = urljoin(url, response.headers.get("Location", ""))
+                            continue
+                        if response.status != 200:
+                            raise ValueError(
+                                f"Replay download failed (HTTP {response.status})"
+                            )
+                        if (
+                            response.content_length
+                            and response.content_length > MAX_REPLAY
+                        ):
+                            raise ValueError("Replay exceeds the 64 MiB download limit")
+                        size = 0
+                        async for chunk in response.content.iter_chunked(64 * 1024):
+                            size += len(chunk)
+                            if size > MAX_REPLAY:
+                                raise ValueError(
+                                    "Replay exceeds the 64 MiB download limit"
+                                )
+                            output.write(chunk)
+                        break
+                else:
+                    raise ValueError("Too many replay download redirects")
+            try:
+                await asyncio.to_thread(replay_version, temp)
+            except Exception as exc:
+                raise ValueError(
+                    "Downloaded file is not a supported SC2 replay archive"
+                ) from exc
+            temp.replace(path)
+            return path
+        finally:
+            temp.unlink(missing_ok=True)

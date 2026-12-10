@@ -1,0 +1,25 @@
+services:
+  viewer:
+    build: .
+    platform: linux/amd64
+    init: true
+    command: ["local", "/replays", "--sc2", "/opt/StarCraftII", "--data-dir", "/data", "--host", "0.0.0.0"]
+    ports:
+      - "127.0.0.1:${VIEWER_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: ${SC2_LINUX_DIR:-./data/StarCraftII}
+        target: /opt/StarCraftII
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${REPLAY_DIR:-./data/replays}
+        target: /replays
+        read_only: true
+        bind:
+          create_host_path: false
+      - viewer-data:/data
+
+volumes:
+  viewer-data:

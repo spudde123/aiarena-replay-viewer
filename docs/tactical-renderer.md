@@ -1,0 +1,85 @@
+# Three.js renderer
+
+The browser renders raw SC2 units and numeric terrain/creep, not game video.
+Models are static symbolic miniatures; animation, hits, projectiles, spells and
+other missing gameplay facts are not reconstructed. Wire formats are in the
+[control protocol](control-protocol.md); model conventions are in the
+[asset guide](../assets/README.md#art--renderer-contract).
+
+## Build and assets
+
+`frontend/tactical.js` and its helper modules are bundled with pinned Three.js into
+`static/tactical.bundle.js`; the plain app/panel/inspector/lobby scripts stay
+separate. All assets are local, and runtime users need neither Node nor Blender.
+
+`GLTFLoader` loads `static/stylized-units.glb`; `stylized-units.json` maps type
+names, aliases, footprints and nodes. Each model's materials merge into one
+vertex-colored geometry, team panels are tinted per instance, and each visible
+type has a bounded, growing instance buffer. Uncovered types, or a failed asset
+load, fall back to glyphs.
+
+## Terrain
+
+Cell tops and vertical cliff faces form a stepped mesh, not native SC2 ramp
+geometry. A map-seeded decorative texture adds grain, mottling and cliff shading,
+and darkens non-walkable backdrop connected to the map border. It is cosmetic,
+not fog or terrain data.
+
+## Creep and perspective
+
+On tested Base75689 replays, observer 0 (`--player 0`) reports all units, but its
+raw creep and visibility grids are all zero. Observer creep therefore comes from
+numeric feature layers: a **1×1 screen** (required to enable the interface) and a
+**256×256 uncropped minimap**, without RGB, cheating layers or camera actions.
+
+The square minimap is north-to-south, top-left aligned and scaled by the longest
+world dimension, so the shorter axis is padded. Sampling at world-cell centers
+with a vertical flip yields the bottom-left world grid; do not stretch rectangular
+maps. Calibration buffers are in `tests/fixtures/creep-minimap.json`. Boundary
+pixels can quantize, and other maps/builds are not guaranteed to behave the same.
+
+Missing or malformed feature creep clears the tint; it never falls back to the
+misleading all-zero raw mask. A genuinely empty feature mask is valid. Creep is
+never inferred from units or buildings. Visibility shading is disabled.
+
+Positive `--player` perspectives keep raw surface grids but restrict reported
+units. Tracker panels remain omniscient replay analysis, not that player's
+knowledge. Demo surfaces are synthetic.
+
+## Interpolation
+
+Positions interpolate about one packet behind, only between compatible
+snapshots. Pauses, speed changes, backwards or large gaps (≥250ms or >64 loops),
+morphs, state changes, births/removals and jumps over eight world units snap
+instead. Stats, health, orders, grids and lifecycle change only at capture
+boundaries. There is no extrapolation; high-speed playback can snap.
+
+Saved clips play captures without interpolation. The clip player keeps grid
+changes so scrubbing backwards stays correct.
+
+## Display caveats
+
+- **Facing:** reported facing rotates unit meshes; buildings and resources stay
+  grid-aligned. Facing is not derived from movement or orders.
+- **Unit size** (1–3×, default 2×, stored in the browser) scales mobile player
+  units, picking and overlays, not buildings, resources, ground rings or radii.
+- **Geysers** under a reported grounded gas building at the same site are hidden.
+  This is a display rule, not an inference that the resource was removed.
+- **Burrowed** variants show the regular mesh at 35% opacity. `WidowMineBurrowed`
+  gets this look even though Base75689 reports a false burrow flag; raw rows and
+  inspection are unchanged.
+- **Health bars** show HP only. Unknown HP shows no bar; zero HP shows an empty
+  bar without implying death.
+- **Order arrows** show only the first reported order's straight-line target.
+  Missing or loaded targets get no invented position. They are hints, not routes.
+- **Likely-fired hint:** a 220ms amber ring marks a weapon-cooldown rise on a
+  ranged-capable type (finite range >1). It requires a continuous unit (same
+  tag/type/owner/flags, within 64 loops / 250ms / eight world units) and a rise
+  above 0.05 loops. It is not a projectile, target, hit or shot count; fast
+  playback can miss pulses, and missing cooldown/range data disables them.
+
+## Development
+
+See `AGENTS.md` for build and test commands. Node tests cover geometry,
+decoding, instancing and presentation rules; shader changes also need a look in
+the browser.

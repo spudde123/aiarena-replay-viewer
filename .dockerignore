@@ -1,0 +1,17 @@
+# Only send inputs needed to build the Python package (including its static assets).
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+!src/sc2_remote_viewer/
+!src/sc2_remote_viewer/*.py
+!src/sc2_remote_viewer/static/
+!src/sc2_remote_viewer/static/*.js
+!src/sc2_remote_viewer/static/*.css
+!src/sc2_remote_viewer/static/*.html
+!src/sc2_remote_viewer/static/*.svg
+!src/sc2_remote_viewer/static/*.glb
+!src/sc2_remote_viewer/static/*.json
+!src/sc2_remote_viewer/static/three-LICENSE.txt

@@ -1,0 +1,285 @@
+/* Unlisted clips: only this browser's creation history is indexed locally. */
+(() => {
+  const key = 'sc2-created-clips-v1';
+  const valid = (id) =>
+    typeof id === 'string' && /^[A-Za-z0-9_-]{24}$/.test(id);
+  function list() {
+    try {
+      const value = JSON.parse(localStorage.getItem(key) || '[]');
+      return Array.isArray(value)
+        ? value.filter((c) => c && valid(c.id)).slice(0, 500)
+        : [];
+    } catch (_) {
+      return [];
+    }
+  }
+  window.CreatedClips = {
+    add(clip) {
+      try {
+        localStorage.setItem(
+          key,
+          JSON.stringify(
+            [clip, ...list().filter((c) => c.id !== clip.id)].slice(0, 500),
+          ),
+        );
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+    list,
+  };
+  const section = document.getElementById('your-clips');
+  if (section) {
+    let page = 0;
+    let epoch = 0;
+    async function render() {
+      const ownEpoch = ++epoch;
+      const clips = list();
+      const pages = Math.max(1, Math.ceil(clips.length / 10));
+      page = Math.min(page, pages - 1);
+      section.hidden = !clips.length;
+      document.getElementById('clips-page').textContent =
+        `${page + 1} / ${pages}`;
+      document.getElementById('clips-prev').disabled = page === 0;
+      document.getElementById('clips-next').disabled = page + 1 === pages;
+      const rows = clips.slice(page * 10, page * 10 + 10).map((clip) => {
+        const li = document.createElement('li');
+        const a = document.createElement('a');
+        a.href = `/clips/${clip.id}`;
+        a.textContent = `${new Date(clip.created_at * 1000).toLocaleString()} · ${Number(clip.duration).toFixed(1)}s`;
+        li.append(a);
+        return { clip, li };
+      });
+      document
+        .getElementById('created-clips')
+        .replaceChildren(...rows.map((r) => r.li));
+      await Promise.allSettled(
+        rows.map(async ({ clip, li }) => {
+          const response = await fetch(`/clips/${clip.id}/data`, {
+            method: 'HEAD',
+            cache: 'no-store',
+            signal: AbortSignal.timeout(5000),
+          });
+          if (ownEpoch === epoch && response.status === 404) {
+            li.querySelector('a')?.removeAttribute('href');
+            li.textContent +=
+              ' · Removed (only the newest 50 clips are retained)';
+          }
+        }),
+      );
+    }
+    document.getElementById('clips-prev').onclick = () => {
+      page--;
+      render();
+    };
+    document.getElementById('clips-next').onclick = () => {
+      page++;
+      render();
+    };
+    window.addEventListener('storage', render);
+    render();
+  }
+  const match = location.pathname.match(/^\/clips\/([A-Za-z0-9_-]{24})$/);
+  if (!match) {
+    return;
+  }
+  let data;
+  let index = 0;
+  let selected = null;
+  let paused = true;
+  let speed = 1;
+  let sequence = 0;
+  let elapsed = 0;
+  let previousTime;
+  let presentedKey;
+  const $ = (id) => document.getElementById(id);
+  function present() {
+    const frame = data.frames[index];
+    const unit = frame.details.find((u) => u.tag === selected);
+    const inspection = {
+      ...frame.state.inspection,
+      selected_tag: selected,
+      unit: unit || null,
+    };
+    if (inspection.status !== 'unavailable') {
+      inspection.status = selected
+        ? unit
+          ? 'reported'
+          : 'not_reported'
+        : 'none';
+      inspection.error =
+        selected && !unit ? 'Not reported in this captured observation' : null;
+    }
+    const state = {
+      ...frame.state,
+      state: paused ? 'paused' : 'running',
+      paused,
+      speed,
+      inspection,
+    };
+    const key = JSON.stringify([index, selected, paused, speed]);
+    if (key !== presentedKey) {
+      presentedKey = key;
+      window.TacticalView.presentClip({
+        ...frame,
+        sequence: ++sequence,
+        state,
+      });
+    }
+    $('clip-position').value = String(elapsed);
+    $('clip-timing').textContent =
+      `${elapsed.toFixed(1)} / ${data.duration.toFixed(1)}s`;
+  }
+  window.ClipPlayer = {
+    async start() {
+      $('connect').hidden = true;
+      $('disconnect').textContent = 'Lobby';
+      $('disconnect').disabled = false;
+      $('disconnect').onclick = () => location.assign('/');
+      $('viewer-role').textContent = 'Clip · independent playback';
+      $('step').textContent = 'Next capture';
+      $('step').title = 'Advance to the next saved capture';
+      document.querySelector('.progress-caption span:last-child').textContent =
+        'Saved clip';
+      document.querySelector(
+        '.shortcuts dl > div:nth-child(2) dt',
+      ).textContent = 'Next capture';
+      document.querySelector('footer').textContent =
+        'Saved clip · independent playback and camera.';
+      $('clip-tools').hidden = true;
+      $('clip-playback').hidden = false;
+      const response = await fetch(`/clips/${match[1]}/data`, {
+        cache: 'no-store',
+      });
+      if (!response.ok) {
+        throw new Error(await response.text());
+      }
+      data = await response.json();
+      if (data.version !== 1 || !data.frames?.length) {
+        throw new Error('Unsupported clip format');
+      }
+      // Materialize changing grids once so backwards scrubbing cannot retain future maps.
+      const maps = { visibility: null, creep: null };
+      for (const frame of data.frames) {
+        for (const name of ['visibility', 'creep']) {
+          if (frame[name]) {
+            maps[name] = frame[name];
+          } else if (frame[`${name}_available`] === false) {
+            maps[name] = null;
+          }
+          frame[name] = maps[name];
+        }
+      }
+      $('clip-position').max = String(data.duration);
+      $('clip-position').oninput = (event) => {
+        elapsed = Number(event.target.value);
+        index = 0;
+        while (
+          index + 1 < data.frames.length &&
+          (data.frames[index + 1].game_loop - data.frames[0].game_loop) /
+            22.4 <=
+            elapsed
+        ) {
+          index++;
+        }
+        present();
+      };
+      await window.TacticalView.startClip(data.terrain, data.camera);
+      $('scene-empty').hidden = true;
+      $('connection').textContent = 'Saved clip';
+      $('connection-dot').dataset.state = 'connected';
+      $('command-status').textContent = '';
+      present();
+      function tick(now) {
+        if (previousTime !== undefined && !paused) {
+          elapsed += Math.min(0.25, (now - previousTime) / 1000) * speed;
+          if (elapsed >= data.duration) {
+            if ($('clip-loop').checked && data.duration > 0) {
+              elapsed %= data.duration;
+              index = 0;
+            } else {
+              elapsed = data.duration;
+              paused = true;
+            }
+          }
+          while (
+            index + 1 < data.frames.length &&
+            (data.frames[index + 1].game_loop - data.frames[0].game_loop) /
+              22.4 <=
+              elapsed
+          ) {
+            index++;
+          }
+          present();
+        }
+        previousTime = now;
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    },
+    command(type, values) {
+      if (!data) {
+        return;
+      }
+      if (type === 'pause') {
+        if (paused && elapsed >= data.duration) {
+          elapsed = 0;
+          index = 0;
+        }
+        paused = values.paused;
+      }
+      if (type === 'speed') {
+        speed = values.speed;
+      }
+      if (type === 'select') {
+        selected = values.tag;
+      }
+      if (type === 'step') {
+        paused = true;
+        index = Math.min(index + 1, data.frames.length - 1);
+        elapsed =
+          (data.frames[index].game_loop - data.frames[0].game_loop) / 22.4;
+      }
+      present();
+    },
+    roster(query) {
+      const frame = data.frames[index];
+      const normalize = (s) => s.toLowerCase().replace(/[\s_-]+/g, '');
+      const search = normalize(query.get('search') || '').replace(/^#/, '');
+      const units = frame.details.filter(
+        (u) =>
+          (!query.get('player') ||
+            String(u.player_id) === query.get('player')) &&
+          (!query.get('type') || String(u.type_id) === query.get('type')) &&
+          (!search ||
+            normalize(u.name).includes(search) ||
+            u.tag.includes(search)),
+      );
+      units.sort(
+        (a, b) =>
+          a.player_id - b.player_id ||
+          a.name.localeCompare(b.name) ||
+          a.tag.localeCompare(b.tag),
+      );
+      const pages = Math.max(1, Math.ceil(units.length / 40));
+      const page = Math.max(
+        0,
+        Math.min(Number(query.get('page') || 0), pages - 1),
+      );
+      return {
+        available: frame.state.inspection.status !== 'unavailable',
+        error: frame.state.inspection.error,
+        omitted_units: frame.state.inspection.omitted_units,
+        items: units.slice(page * 40, (page + 1) * 40),
+        page,
+        pages,
+        page_size: 40,
+        total: units.length,
+        session_id: frame.session_id,
+        frame_id: frame.frame_id,
+        game_loop: frame.game_loop,
+      };
+    },
+  };
+})();
