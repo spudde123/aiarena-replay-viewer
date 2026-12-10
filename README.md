@@ -1,106 +1,128 @@
-# SC2 remote replay viewer
+# SC2 Remote Replay Viewer
 
-Watch StarCraft II replays in a browser using a Three.js map, original low-poly
-models, unit inspection and replay statistics. Playback is shared; each viewer
-has an independent camera and selection. This is symbolic replay analysis, not
-native game video.
+Watch StarCraft II replays together in a browser — primarily built for the
+StarCraft II 4.10 replays used by [AI Arena](https://aiarena.net/). Instead of
+streaming game video, the browser renders the match in 3D directly from
+StarCraft II's raw replay data using custom low-poly models, giving every viewer
+their own camera, unit inspector, and match statistics (without unit animations,
+projectiles, or spell effects).
 
-## Docker
+## Features
 
-To run the viewer and the Linux SC2 client together in Docker, see the
-[Docker Compose quickstart](docs/docker.md). Only the browser runs on the host.
+- **Shared playback, independent views:** Everyone watches the same replay in
+  sync while panning, zooming, and inspecting units independently.
+- **Match insights:** Live economy, production queue, unit/building inventory,
+  losses, chat, and per-unit vitals and orders.
+- **Local & AI Arena lobbies:** Queue local `.SC2Replay` files from a folder or
+  pull matches by ID from [AI Arena](https://aiarena.net/).
+- **Shareable clips:** Save 10, 15, or 30-second highlights as standalone,
+  scrubbable links that play back without StarCraft II.
+
+## Quick start (Docker)
+
+The easiest way to run the viewer — including on macOS and Windows — is Docker
+Compose. See the [Docker Compose quickstart](docs/docker.md) for setup with the
+Linux StarCraft II client.
+
+To try the UI right away without downloading StarCraft II, run the built-in
+synthetic demo and open **http://127.0.0.1:8080**:
+
+```sh
+docker build -t sc2-remote-viewer .
+docker run --rm -p 127.0.0.1:8080:8080 sc2-remote-viewer
+```
 
 ## Native install
 
-Use **Python 3.11** and [uv](https://docs.astral.sh/uv/):
+Requires **Python 3.11** and [uv](https://docs.astral.sh/uv/) (Node and Blender
+are only needed if you edit the 3D frontend or models):
 
 ```sh
 uv sync --locked
 ```
 
-Real replays require a native Linux SC2 installation with the replay's exact build,
-data version and map available. Node and Blender are not needed to run the viewer.
+Try the demo without StarCraft II:
+
+```sh
+uv run sc2-remote-viewer demo
+```
+
+Real replays require a native Linux StarCraft II installation with the replay's
+exact build, data version, and map available.
 
 ## Local replays
 
-Open a folder picker:
+Serve a folder of replays with a lobby picker:
 
 ```sh
 uv run sc2-remote-viewer local /path/to/replays --sc2 /path/to/StarCraftII
 ```
 
-Visit **http://127.0.0.1:8080**, queue a file, then click **Watch replay**.
-The list shows top-level `.SC2Replay` files, newest modification time first.
-Click **Refresh list** to discover new files without restarting or stopping playback.
+Open **http://127.0.0.1:8080**, queue a file (listed newest first), and click
+**Watch replay**. Use **Refresh list** to pick up new files without interrupting
+playback.
 
-Or open one replay directly:
+Or open a single replay directly:
 
 ```sh
 uv run sc2-remote-viewer local /path/to/match.SC2Replay --sc2 /path/to/StarCraftII
 ```
 
-Open the same URL and click **Connect**. Set `SC2PATH` to omit `--sc2`.
-SC2 logs go under `--data-dir/logs` (default `data/logs`).
+Then open **http://127.0.0.1:8080** and click **Connect**. You can set `SC2PATH`
+instead of passing `--sc2`. Engine logs are written under `--data-dir/logs`
+(default `data/logs`).
 
 ## AI Arena lobby
 
-Copy `.env.example` to `.env` and set your `AI_ARENA_TOKEN` and a nonnumeric
-`SECRET_WORD`. Then run:
+Copy `.env.example` to `.env` and fill in:
+
+- `AI_ARENA_TOKEN`: your AI Arena API token
+- `SECRET_WORD`: a nonnumeric secret word you can submit in the lobby's match ID
+  field to clear the waiting queue (optional `END_MATCH_SECRET_WORD` ends the
+  currently playing match)
+
+Then start the lobby:
 
 ```sh
 uv run sc2-remote-viewer arena --sc2 /path/to/StarCraftII
 ```
 
-Open the same URL, queue a numeric match ID and join when ready. One replay runs
-at a time, with up to five waiting. The first viewer to join controls playback;
-others have their own camera and inspection. Local-folder mode uses the same
-queue without AI Arena credentials. Completed lobby matches return to the picker.
+Open **http://127.0.0.1:8080**, enter a numeric AI Arena match ID, and join when
+ready. One match runs at a time with up to five queued; the first viewer to join
+controls playback while others spectate with their own camera and selection.
+
+## Playback & controls
+
+Playback supports pause, single-loop stepping, and speeds from `0.25×` to `16×`
+(there is no seeking). By default, pauses auto-resume after 2 minutes and
+matches end after 1 wall-clock hour. Open the **Controls** panel in the viewer
+for keyboard shortcuts, or run `uv run sc2-remote-viewer <command> --help` for
+all CLI options.
+
+`.env` in the working directory is loaded automatically, with existing
+environment variables taking precedence.
 
 ## Shareable clips
 
-The primary viewer can save the last 10, 15 or 30 seconds of **game time**, ending
-at the displayed capture. Less history produces a shorter clip. Clips preserve
-existing capture fidelity, terrain, statistics and available unit details/orders;
-missing data stays unavailable. The creator's camera is the opening view.
+While watching a replay, the controlling viewer can save the last 10, 15, or 30
+seconds of game time as a standalone clip. Each clip gets an unlisted
+`/clips/<id>` link that anyone can watch, scrub, loop, and inspect without
+needing StarCraft II running.
 
-Clips have unlisted `/clips/<random-id>` links, viewable without authentication or
-SC2. Their player supports independent cameras, inspection, play/pause, speed,
-looping and scrubbing. Sharing externally requires a reachable server, not localhost.
-
-Compressed files persist in `<data-dir>/clips/` (default `data/clips/`; the demo
-always uses `data/clips/` under the working directory). Small `.metadata.json` sidecars let clip pages render sharing previews without
-expanding the capture data. Missing sidecars for existing clips are generated
-automatically at server startup (unreadable clips are logged and skipped).
-The pool is **50 clips server-wide**: creating another deletes the oldest file,
-permanently invalidating its link. Keep that directory across server restarts;
-multiple server processes should not share it concurrently.
-
-The lobby's paginated **Your clips** section remembers links created in this
-browser using local storage and marks removed clips unavailable. Clearing browser
-storage loses the list, not the files. There is no public clip directory.
-
-## Demo and options
-
-```sh
-uv run sc2-remote-viewer demo
-uv run sc2-remote-viewer local --help
-```
-
-The demo needs neither SC2 nor a replay. Each command has its own `--help`;
-options follow the command. `.env` is read from the working directory, with
-existing environment variables taking precedence.
-
-Playback supports pause, single-loop stepping and speeds from 0.25× to 16×; there
-is no seeking. By default, pauses resume after two minutes and matches end after
-one wall-clock hour. The viewer's **Controls** panel lists keyboard shortcuts.
+Clips are stored in `<data-dir>/clips/` (default `data/clips/`), keeping the
+newest **50 clips** server-wide (saving a new one removes the oldest). The
+lobby's **Your clips** section remembers links you created in that browser using
+local storage.
 
 ## Hosting
 
-The server binds to loopback by default. Public hosting requires an HTTPS reverse
-proxy and `--public-origin https://your-host`. Run a single server process.
+The server binds to `127.0.0.1` by default. For public hosting, run a single
+server process behind an HTTPS reverse proxy and pass
+`--public-origin https://your-host`.
 
 ## Further reading
 
-- [Control protocol](docs/control-protocol.md): HTTP routes, WebSockets, scene packets and clips
-- [Renderer](docs/tactical-renderer.md): terrain, creep, interpolation and display caveats
+- [Docker Compose quickstart](docs/docker.md): running with Docker on Linux, macOS, and Windows
+- [Control protocol](docs/control-protocol.md): HTTP routes, WebSockets, scene packets, and clip format
+- [Renderer](docs/tactical-renderer.md): terrain, creep, interpolation, and display caveats
 - [Editable assets](assets/README.md): Blender workflow and art contract
