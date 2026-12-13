@@ -231,6 +231,7 @@ export class StylizedAssets {
     scene.add(this.root);
     this.records = new Map();
     this.aliases = new Map();
+    this.recordCache = new Map();
     this.groups = new Map();
     this.ready = false;
     this.error = null;
@@ -316,6 +317,7 @@ export class StylizedAssets {
           }
         }
       });
+      this.recordCache.clear();
       this.ready = true;
     })().catch((error) => {
       this.error = String(error);
@@ -336,6 +338,10 @@ export class StylizedAssets {
     if (!this.ready || !modelAllowed(flags)) {
       return null;
     }
+    const cacheKey = `${name}|${flags & 1023}|${footprint?.[1] || ''}`;
+    if (this.recordCache.has(cacheKey)) {
+      return this.recordCache.get(cacheKey);
+    }
     const key = assetKey(name);
     const target =
       this.aliases.get(key) ||
@@ -347,9 +353,14 @@ export class StylizedAssets {
           : 'MineralField'
         : obstacleAsset(name, footprint));
     const record = this.records.get(target);
-    return record && (!burrowedModel(flags) || record.role === 'unit')
-      ? record
-      : null;
+    const resolved =
+      record && (!burrowedModel(flags) || record.role === 'unit')
+        ? record
+        : null;
+    if (this.recordCache.size < 4096) {
+      this.recordCache.set(cacheKey, resolved);
+    }
+    return resolved;
   }
   begin() {
     this.used = 0;

@@ -9,7 +9,6 @@ import {
   clippedFootprint,
   coveredGeysers,
   decodeGrid,
-  glyphColor,
   glyphKind,
   glyphPresentation,
   padOutline,
@@ -44,7 +43,7 @@ light=.55+.45*max(0.,dot(normalize(normal),normalize(vec3(.5,1.,.3))));
 gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
 const fragment = `uniform bool showFog; uniform sampler2D creepMap; uniform sampler2D visibilityMap; uniform sampler2D paths; uniform sampler2D groundMap;
 varying vec2 mapUV; varying vec2 groundUV; varying float light; varying float cliff;
-void main(){ float c=texture2D(creepMap,mapUV).r; float v=texture2D(visibilityMap,mapUV).r*255.;
+void main(){ float c=texture2D(creepMap,mapUV).r;
 float path=texture2D(paths,mapUV).r;
 vec3 base=mix(vec3(.16,.21,.25),vec3(.23,.30,.32),step(.001,path));
 vec4 surface=texture2D(groundMap,groundUV);
@@ -57,7 +56,8 @@ vec3 backdrop=mix(vec3(.035,.050,.070),vec3(.050,.068,.088),surface.r);
 base=mix(base,backdrop,exterior);
 // Reported creep tints only the ground; preserve its grain and cliff contrast.
 base=mix(base,vec3(.34,.16,.42)*(.80+.40*surface.r),.45*step(.001,c)*(1.-cliff));
-float fog=showFog?(v<.5?.15:(v<1.5?.42:1.)):1.;
+float fog=1.;
+if(showFog){ float v=texture2D(visibilityMap,mapUV).r*255.; fog=v<.5?.15:(v<1.5?.42:1.); }
 gl_FragColor=vec4(base*light*fog,1.); }`;
 
 class TacticalView {
@@ -68,9 +68,14 @@ class TacticalView {
     this.epoch = 0;
     this.firing = new FiringPulses();
     this.types = new Map();
+    this.typeKeys = new Map();
     this.players = new Map();
     this.rows = [];
     this.lastStateFrame = -1;
+    this.lastStatusText = '';
+    this.lastHoverText = '';
+    this.pendingHover = null;
+    this.arrowsVisible = false;
     this.canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       this.stop();
@@ -105,13 +110,21 @@ class TacticalView {
     $('unit-size-value').textContent = `${this.unitSize.toFixed(1)}×`;
   }
   presentationRow(row) {
-    return presentationRow(row, this.types.get(row[1])?.[1]);
+    if (row[10] === 0 && this.typeKeys.get(row[1]) === 'widowmineburrowed') {
+      const visual = [...row];
+      visual[10] |= 2;
+      return visual;
+    }
+    return row[10] !== 0
+      ? row
+      : presentationRow(row, this.types.get(row[1])?.[1]);
   }
   rowScale(row, model = false) {
     return unitVisualScale(row, this.players.has(row[2]), this.unitSize, model);
   }
   fail(text) {
     this.problem = text;
+    this.lastStatusText = text;
     $('scene-status').textContent = text;
   }
   initialize() {
@@ -141,6 +154,10 @@ class TacticalView {
     this.scene.add(sun);
     this.ray = new THREE.Raycaster();
     this.matrix = new THREE.Object3D();
+    this._color = new THREE.Color();
+    this._pulseColor = new THREE.Color();
+    this._projVec = new THREE.Vector3();
+    this._hitVec = new THREE.Vector2();
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(this.canvas.parentElement);
     this.input = new TacticalInput(this.canvas, this.controls, {
@@ -162,12 +179,7 @@ class TacticalView {
         }
       },
       onHover: (e) => {
-        const raw = this.hit(e, false);
-        const row = raw ? this.presentationRow(raw) : null;
-        const hint = row ? stateHint(row[10]) : null;
-        $('scene-hover').textContent = row
-          ? `${this.types.get(row[1])?.[1] || `Type #${row[1]}`} · ${this.players.get(row[2])?.name || 'Neutral'} · #${row[0]}${hint ? ` · ${hint}` : ''}`
-          : 'Drag to pan · scroll to zoom · click a player unit to inspect';
+        this.pendingHover = { clientX: e.clientX, clientY: e.clientY };
       },
     });
     this.arrowNodes = Array.from({ length: 1 }, () => {
@@ -198,14 +210,28 @@ class TacticalView {
     this.camera.bottom = -extent;
     this.camera.updateProjectionMatrix();
   }
-  texture(value, fallback) {
+  decodeMapGrid(value) {
     const w = this.terrain.heights.width;
     const h = this.terrain.heights.height;
-    if (value && (value.width !== w || value.height !== h)) {
+    if (value instanceof Uint8Array) {
+      if (value.length !== w * h) {
+        throw new Error('Scene grid dimensions changed');
+      }
+      return value;
+    }
+    if (value.width !== w || value.height !== h) {
       throw new Error('Scene grid dimensions changed');
     }
-    const data = value
-      ? decodeGrid(value)
+    if (!value._decoded) {
+      value._decoded = decodeGrid(value);
+    }
+    return value._decoded;
+  }
+  texture(bytes, fallback) {
+    const w = this.terrain.heights.width;
+    const h = this.terrain.heights.height;
+    const data = bytes
+      ? new Uint8Array(bytes)
       : new Uint8Array(w * h).fill(fallback);
     const texture = new THREE.DataTexture(
       data,
@@ -219,9 +245,22 @@ class TacticalView {
     texture.needsUpdate = true;
     return texture;
   }
+  updateTexture(field, value, fallback) {
+    const texture = this.textures[field];
+    const target = texture.image.data;
+    if (value) {
+      target.set(this.decodeMapGrid(value));
+    } else {
+      target.fill(fallback);
+    }
+    texture.needsUpdate = true;
+  }
   build(terrain) {
     if (this.root) {
       this.root.traverse((obj) => {
+        if (obj.isInstancedMesh) {
+          obj.dispose();
+        }
         obj.geometry?.dispose();
         obj.material?.dispose();
       });
@@ -232,6 +271,14 @@ class TacticalView {
     }
     this.terrain = terrain;
     this.types = new Map(terrain.types.map((t) => [t[0], t]));
+    this.typeKeys = new Map(
+      terrain.types.map((t) => [
+        t[0],
+        String(t[1] || '')
+          .toLowerCase()
+          .replace(/[\s_-]/g, ''),
+      ]),
+    );
     this.footprints = new Map((terrain.footprints || []).map((f) => [f[0], f]));
     this.rangedTypes = new Set(terrain.ranged_types || []);
     const w = terrain.heights.width;
@@ -277,7 +324,7 @@ class TacticalView {
     this.textures = {
       creep: this.texture(null, 0),
       visibility: this.texture(null, 2),
-      paths: this.texture(terrain.pathing, 1),
+      paths: this.texture(pathBytes, 1),
       ground,
     };
     this.material = new THREE.ShaderMaterial({
@@ -469,13 +516,14 @@ class TacticalView {
       return null;
     }
     const r = this.canvas.getBoundingClientRect();
-    this.ray.setFromCamera(
-      new THREE.Vector2(
-        ((event.clientX - r.left) / r.width) * 2 - 1,
-        1 - ((event.clientY - r.top) / r.height) * 2,
-      ),
-      this.camera,
+    if (!r.width || !r.height) {
+      return null;
+    }
+    this._hitVec.set(
+      ((event.clientX - r.left) / r.width) * 2 - 1,
+      1 - ((event.clientY - r.top) / r.height) * 2,
     );
+    this.ray.setFromCamera(this._hitVec, this.camera);
     // Walkable neutral decals are hoverable, but never intercept unit clicks.
     const hit = this.ray
       .intersectObjects(
@@ -523,18 +571,22 @@ class TacticalView {
     this.previous = this.next = null;
     this.problem = null;
     this.maps = { visibility: null, creep: null };
+    this.appliedMaps = null;
     this.mapFrame = -1;
     this.coveredFrame = -1;
     this.lastStateFrame = -1;
+    this.lastStatusText = '';
     this.firing.reset();
     await new Promise((resolve, reject) => {
       const ws = new WebSocket(
         `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/scene`,
       );
       this.ws = ws;
+      let streamError = null;
       const timeout = setTimeout(() => {
+        streamError = 'Scene stream timed out';
         ws.close();
-        reject(new Error('Scene stream timed out'));
+        reject(new Error(streamError));
       }, 10000);
       ws.onopen = () => ws.send(JSON.stringify({ token }));
       ws.onmessage = (event) => {
@@ -557,10 +609,7 @@ class TacticalView {
           this.next = { ...packet, received: performance.now() };
           for (const field of ['visibility', 'creep']) {
             if (packet[field]) {
-              decodeGrid(packet[field]);
-            }
-            if (packet[field]) {
-              this.maps[field] = packet[field];
+              this.maps[field] = this.decodeMapGrid(packet[field]);
             } else if (packet[`${field}_available`] === false) {
               this.maps[field] = null;
             }
@@ -572,8 +621,9 @@ class TacticalView {
           resolve();
         } catch (error) {
           clearTimeout(timeout);
+          streamError = String(error);
+          this.fail(streamError);
           ws.close();
-          this.fail(String(error));
           reject(error);
         }
       };
@@ -583,10 +633,10 @@ class TacticalView {
       };
       ws.onclose = () => {
         clearTimeout(timeout);
-        if (this.active && epoch === this.epoch) {
+        if (this.active && epoch === this.epoch && !streamError) {
           this.fail('Scene stream disconnected; reconnect to resume.');
         }
-        reject(new Error('Scene stream closed'));
+        reject(new Error(streamError || 'Scene stream closed'));
       };
     });
   }
@@ -617,9 +667,11 @@ class TacticalView {
     this.previous = this.next = null;
     this.problem = null;
     this.maps = { visibility: null, creep: null };
+    this.appliedMaps = null;
     this.mapFrame = -1;
     this.coveredFrame = -1;
     this.lastStateFrame = -1;
+    this.lastStatusText = '';
     this.firing.reset();
     $('order-overlay').hidden = false;
     if (camera) {
@@ -652,6 +704,7 @@ class TacticalView {
     }
     this.active = false;
     this.epoch++;
+    this.pendingHover = null;
     if (this.ws) {
       this.ws.close();
     }
@@ -660,22 +713,35 @@ class TacticalView {
     $('order-overlay').hidden = true;
   }
   project(point, width, height) {
-    const p = new THREE.Vector3(...point).project(this.camera);
+    const p = this._projVec
+      .set(point[0], point[1], point[2])
+      .project(this.camera);
     return { x: ((p.x + 1) * width) / 2, y: ((1 - p.y) * height) / 2, z: p.z };
   }
   selectionOverlay(packet) {
     const popup = $('unit-popup');
     const inspection = packet.state.inspection;
     const unit = inspection?.unit;
-    for (const n of this.arrowNodes) {
-      n.group.style.display = 'none';
+    if (this.arrowsVisible) {
+      for (const n of this.arrowNodes) {
+        n.group.style.display = 'none';
+      }
+      this.arrowsVisible = false;
+    }
+    if (!unit) {
+      if (!popup.hidden) {
+        popup.hidden = true;
+      }
+      return;
     }
     const rows = new Map(this.rows.map((r) => [r[0], r]));
     const raw =
       rows.get(inspection?.selected_tag) ||
       (unit?.container_tag ? rows.get(unit.container_tag) : null);
-    if (!unit || !raw) {
-      popup.hidden = true;
+    if (!raw) {
+      if (!popup.hidden) {
+        popup.hidden = true;
+      }
       return;
     }
     const row = this.presentationRow(raw);
@@ -813,6 +879,7 @@ class TacticalView {
       }
       const { group, line, dot } = this.arrowNodes[index];
       group.style.display = '';
+      this.arrowsVisible = true;
       for (const [key, value] of Object.entries({
         x1: segment.a.x,
         y1: segment.a.y,
@@ -852,17 +919,15 @@ class TacticalView {
     this.firing.update(packet, now, this.rangedTypes, this.players);
     if (this.mapFrame !== packet.frame_id) {
       this.mapFrame = packet.frame_id;
-      for (const field of ['visibility', 'creep']) {
+      const fields = this.material.uniforms.showFog.value
+        ? ['visibility', 'creep']
+        : ['creep'];
+      for (const field of fields) {
         const data = packet.maps[field];
         if (this.appliedMaps?.[field] === data) {
           continue;
         }
-        const texture = this.texture(data, field === 'visibility' ? 2 : 0);
-        this.textures[field].dispose();
-        this.textures[field] = texture;
-        this.material.uniforms[
-          field === 'visibility' ? 'visibilityMap' : 'creepMap'
-        ].value = texture;
+        this.updateTexture(field, data, field === 'visibility' ? 2 : 0);
       }
       this.appliedMaps = { ...packet.maps };
     }
@@ -880,8 +945,8 @@ class TacticalView {
     let pulses = 0;
     this.ring.visible = false;
     this.assets.begin();
-    const color = new THREE.Color();
-    const pulseColor = new THREE.Color();
+    const color = this._color;
+    const pulseColor = this._pulseColor;
     const o = this.matrix;
     for (const raw of this.rows) {
       const row = this.presentationRow(raw);
@@ -895,18 +960,17 @@ class TacticalView {
         : null;
       const kind = glyphKind(flags, isPlayer, footprint);
       const pos = renderWorld(row, this.terrain, this.heightBytes);
-      const model = this.assets.record(
-        this.types.get(row[1])?.[1],
-        flags,
-        footprint,
-      );
+      const typeName = this.types.get(row[1])?.[1];
+      const model = this.assets.record(typeName, flags, footprint);
       const size = this.rowScale(row, !!model);
+      const typeKey = this.typeKeys.get(row[1]);
       color.set(
-        glyphColor(
-          this.types.get(row[1])?.[1],
-          this.players.get(owner)?.color,
-          kind,
-        ),
+        typeKey === 'labbot'
+          ? '#b9a16b'
+          : typeKey === 'cleaningbot'
+            ? '#c3c8cb'
+            : this.players.get(owner)?.color ||
+              (kind === 3 ? '#65bcea' : kind === 4 ? '#70b48d' : '#7a8790'),
       );
       if (build != null && build < 1) {
         color.multiplyScalar(0.65);
@@ -988,8 +1052,26 @@ class TacticalView {
     finishInstances(this.firingMesh, pulses);
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
-    $('scene-status').textContent =
+    if (this.pendingHover) {
+      const hoverEvent = this.pendingHover;
+      this.pendingHover = null;
+      const raw = this.hit(hoverEvent, false);
+      const row = raw ? this.presentationRow(raw) : null;
+      const hint = row ? stateHint(row[10]) : null;
+      const hoverText = row
+        ? `${this.types.get(row[1])?.[1] || `Type #${row[1]}`} · ${this.players.get(row[2])?.name || 'Neutral'} · #${row[0]}${hint ? ` · ${hint}` : ''}`
+        : 'Drag to pan · scroll to zoom · click a player unit to inspect';
+      if (hoverText !== this.lastHoverText) {
+        this.lastHoverText = hoverText;
+        $('scene-hover').textContent = hoverText;
+      }
+    }
+    const statusText =
       this.problem || `Loop ${packet.game_loop} · ${this.rows.length} objects`;
+    if (statusText !== this.lastStatusText) {
+      this.lastStatusText = statusText;
+      $('scene-status').textContent = statusText;
+    }
     if (this.lastStateFrame !== packet.sequence) {
       this.lastStateFrame = packet.sequence;
       document.dispatchEvent(
