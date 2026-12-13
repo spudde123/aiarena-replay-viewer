@@ -112,6 +112,10 @@ test('clip playback stays offline, scrubs grids backwards, and inspects exact ca
     new URLSearchParams({ search: '#9007199254740993' }),
   );
   assert.equal(roster.items[0].tag, '9007199254740993');
+  assert.equal(
+    p.api.roster(new URLSearchParams({ search: '#9007' })).total,
+    0,
+  );
   assert.equal(roster.frame_id, p.packets.at(-1).frame_id);
   assert.equal(p.api.roster(new URLSearchParams({ player: '2' })).total, 0);
 });

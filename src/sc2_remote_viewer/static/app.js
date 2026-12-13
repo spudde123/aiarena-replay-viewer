@@ -23,6 +23,7 @@ $('#create-clip').onclick = async () => {
     const response = await fetch('/clips', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(30000),
       body: JSON.stringify({
         token: viewerToken,
         frame_id: state.frame_id,
@@ -158,7 +159,6 @@ function showState(value) {
   $('#session-badge').textContent = value.state.toUpperCase();
   $('#session-badge').dataset.state = value.state;
   ReplayPanels.render(value);
-  $('#panel-timing').textContent = `Loop ${value.game_loop}`;
   window.UnitInspector?.update(
     value,
     Boolean(clipPlayer) ||
@@ -255,8 +255,16 @@ connect.onclick = async () => {
   connection.textContent = 'Connecting…';
   try {
     const token = await new Promise((resolve, reject) => {
+      let settled = false;
+      const finish = (fn, arg) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timeout);
+          fn(arg);
+        }
+      };
       const timeout = setTimeout(
-        () => reject(new Error('Controller handshake timed out')),
+        () => finish(reject, new Error('Controller handshake timed out')),
         10000,
       );
       ws.onmessage = (event) => {
@@ -272,9 +280,8 @@ connect.onclick = async () => {
           } else if (data.type === 'hello') {
             updateRole(data.state);
             controlSpeed = data.state.speed;
-            clearTimeout(timeout);
             showState(data.state);
-            resolve(data.token);
+            finish(resolve, data.token);
           } else if (data.type === 'state') {
             controlSpeed = data.speed;
             syncSpeed(data.speed);
@@ -291,13 +298,17 @@ connect.onclick = async () => {
             acknowledgeCommand(data);
           }
         } catch (error) {
-          clearTimeout(timeout);
-          reject(error);
+          if (!settled) {
+            finish(reject, error);
+          } else {
+            notice.textContent = String(error);
+            notice.dataset.tone = 'error';
+          }
         }
       };
       ws.onerror = () => {
-        clearTimeout(timeout);
-        reject(
+        finish(
+          reject,
           new Error(
             'Viewer connection failed; return to the lobby and try again.',
           ),
@@ -308,8 +319,7 @@ connect.onclick = async () => {
           returnToLobby();
           return;
         }
-        clearTimeout(timeout);
-        reject(new Error('Control connection closed'));
+        finish(reject, new Error('Control connection closed'));
         if (generation === ownGeneration) {
           stop();
           connection.textContent =

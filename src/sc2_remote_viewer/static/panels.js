@@ -83,16 +83,23 @@
     wrapper.append(table);
     return wrapper;
   }
+  let playersView = null;
   function players(values) {
     const container = $('#players');
     if (!values?.length) {
-      container.replaceChildren(
-        el('div', 'empty-card', 'Player details unavailable.'),
-      );
+      if (playersView !== 'empty') {
+        playersView = 'empty';
+        container.replaceChildren(
+          el('div', 'empty-card', 'Player details unavailable.'),
+        );
+      }
       return;
     }
-    container.replaceChildren(
-      ...values.map((player) => {
+    const key = JSON.stringify(
+      values.map((p) => [p.id, p.name, p.race, p.color]),
+    );
+    if (playersView?.key !== key) {
+      const cards = values.map((player) => {
         const card = accent(el('article', 'player-card'), player);
         const heading = el('div', 'player-identity');
         const title = el('div');
@@ -100,41 +107,49 @@
           el('h2', 'player-name', player.name),
           el('p', 'player-race', `${player.race} · Player ${player.id}`),
         );
-        const sample = player.stats;
-        const age = sample
-          ? `${(sample.age_loops / 22.4).toFixed(1)}s old`
-          : 'No sample yet';
+        const sampleNode = el('span', 'player-sample', '');
         heading.append(
           el('span', 'race-monogram', player.race?.charAt(0) || '?'),
           title,
-          el(
-            'span',
-            'player-sample',
-            sample ? `Sample ${time(sample.sample_loop)} · ${age}` : age,
-          ),
+          sampleNode,
         );
         const numbers = el('div', 'player-numbers');
-        [
-          [fmt(sample?.minerals), 'MINERALS', 'mineral'],
-          [fmt(sample?.vespene), 'VESPENE', 'gas'],
-          [fmt(sample?.workers), 'WORKERS', ''],
-          [
-            `${fmt(sample?.supply_used)} / ${fmt(sample?.supply_cap)}`,
-            'SUPPLY',
-            '',
-          ],
-        ].forEach(([value, label, color]) => {
+        const stats = [
+          ['MINERALS', 'mineral'],
+          ['VESPENE', 'gas'],
+          ['WORKERS', ''],
+          ['SUPPLY', ''],
+        ].map(([label, color]) => {
           const item = el('div');
-          item.append(
-            el('span', `stat-number ${color}`, value),
-            el('span', 'stat-label', label),
-          );
+          const valueNode = el('span', `stat-number ${color}`, '');
+          item.append(valueNode, el('span', 'stat-label', label));
           numbers.append(item);
+          return valueNode;
         });
         card.append(heading, numbers);
-        return card;
-      }),
-    );
+        return { card, sampleNode, stats };
+      });
+      container.replaceChildren(...cards.map((entry) => entry.card));
+      playersView = { key, cards };
+    }
+    values.forEach((player, index) => {
+      const view = playersView.cards[index];
+      const sample = player.stats;
+      const age = sample
+        ? `${(sample.age_loops / 22.4).toFixed(1)}s old`
+        : 'No sample yet';
+      text(
+        view.sampleNode,
+        sample ? `Sample ${time(sample.sample_loop)} · ${age}` : age,
+      );
+      const next = [
+        fmt(sample?.minerals),
+        fmt(sample?.vespene),
+        fmt(sample?.workers),
+        `${fmt(sample?.supply_used)} / ${fmt(sample?.supply_cap)}`,
+      ];
+      next.forEach((value, statIndex) => text(view.stats[statIndex], value));
+    });
   }
   function economy(data) {
     const container = $('#economy-content');
@@ -651,7 +666,7 @@
     $('#panel-timing').textContent = panels
       ? `Latest capture · loop ${panels.game_loop.toLocaleString('en')}`
       : 'No tracker data in synthetic demo';
-    changed('players', panels?.players, () => players(panels?.players));
+    players(panels?.players);
     // Update samples only when values change; don't repeatedly rebuild chat or
     // loss lists while the user is reading/selecting text in those panels.
     const sampleKey = panels

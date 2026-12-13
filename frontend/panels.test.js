@@ -178,6 +178,20 @@ const lists = (ui) =>
 test('live production updates preserve scroller, rows, progress bars, focus and scroll ownership', () => {
   const ui = harness();
   ui.render(state([job(1), job(2)]));
+  const firstPlayerCard = ui.get('#players').children[0];
+  const aged = state([job(1), job(2)]);
+  aged.panels.players[0].stats = {
+    sample_loop: 100,
+    age_loops: 22,
+    minerals: 150,
+    vespene: 50,
+    workers: 12,
+    supply_used: 14,
+    supply_cap: 15,
+  };
+  ui.render(aged);
+  assert.strictEqual(ui.get('#players').children[0], firstPlayerCard);
+  assert.match(firstPlayerCard.textContent, /150/);
   const list = lists(ui)[0];
   const row = list.children[0];
   const progress = row.querySelectorAll('.job-progress')[0];

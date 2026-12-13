@@ -151,6 +151,7 @@
       $('clip-playback').hidden = false;
       const response = await fetch(`/clips/${match[1]}/data`, {
         cache: 'no-store',
+        signal: AbortSignal.timeout(30000),
       });
       if (!response.ok) {
         throw new Error(await response.text());
@@ -246,15 +247,18 @@
     roster(query) {
       const frame = data.frames[index];
       const normalize = (s) => s.toLowerCase().replace(/[\s_-]+/g, '');
-      const search = normalize(query.get('search') || '').replace(/^#/, '');
+      const rawSearch = normalize(query.get('search') || '');
+      const exactTag = /^#[0-9]+$/.test(rawSearch) ? rawSearch.slice(1) : null;
       const units = frame.details.filter(
         (u) =>
           (!query.get('player') ||
             String(u.player_id) === query.get('player')) &&
           (!query.get('type') || String(u.type_id) === query.get('type')) &&
-          (!search ||
-            normalize(u.name).includes(search) ||
-            u.tag.includes(search)),
+          (exactTag !== null
+            ? u.tag === exactTag
+            : !rawSearch ||
+              normalize(u.name).includes(rawSearch) ||
+              u.tag.includes(rawSearch)),
       );
       units.sort(
         (a, b) =>
