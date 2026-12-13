@@ -129,3 +129,18 @@ def test_backfill_skips_unreadable_clips_and_lazy_generation_is_cached(
     sidecar.unlink()
     assert store.sharing_metadata(clip["id"])["title"] == "SC2 Replay · 10s clip"
     assert sidecar.exists()
+
+
+async def test_corrupt_sidecar_regenerates_and_corrupt_clip_returns_503(tmp_path):
+    store = ClipStore(tmp_path)
+    clip = store.save(package(None))
+    sidecar = store.metadata_path(clip["id"])
+    sidecar.write_text("{corrupt", encoding="utf-8")
+    broken_id = "y" * 24
+    store.path(broken_id).write_bytes(b"not-gzip")
+    async with TestClient(TestServer(create_app(Session(), clip_dir=tmp_path))) as http:
+        ok = await http.get(clip["url"])
+        assert ok.status == 200
+        assert "10s clip" in await ok.text()
+        broken = await http.get(f"/clips/{broken_id}")
+        assert broken.status == 503

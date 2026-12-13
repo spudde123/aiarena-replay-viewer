@@ -157,3 +157,35 @@ async def test_clip_http_permissions_persistence_and_independent_reading(tmp_pat
         assert (await http.get(clip["url"] + "/data")).status == 200
         ClipStore(tmp_path).path(clip["id"]).unlink()
         assert (await http.get(clip["url"])).status == 404
+
+
+def test_store_pruning_ignores_unrelated_gz_files(tmp_path):
+    import os
+
+    store = ClipStore(tmp_path)
+    unrelated = tmp_path / "backup.json.gz"
+    unrelated.write_bytes(b"keep-me")
+    os.utime(unrelated, (100, 100))
+    package = history_session().clip_history.package(history_session(), 50, 10, None)
+    for i in range(51):
+        clip = store.save(package)
+        os.utime(store.path(clip["id"]), (1000 + i, 1000 + i))
+    assert unrelated.exists() and unrelated.read_bytes() == b"keep-me"
+
+
+async def test_invalid_clip_camera_does_not_consume_rate_limit(tmp_path):
+    target = Session()
+    async with TestClient(TestServer(create_app(target, clip_dir=tmp_path))) as http:
+        primary = await http.ws_connect("/control")
+        hello = await primary.receive_json()
+        bad = {
+            "token": hello["token"],
+            "seconds": 10,
+            "frame_id": target.slot.count,
+            "camera": {"bad": True},
+        }
+        for _ in range(5):
+            assert (await http.post("/clips", json=bad)).status == 400
+        good = {**bad, "camera": None}
+        assert (await http.post("/clips", json=good)).status == 201
+        await primary.close()

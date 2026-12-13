@@ -15,7 +15,7 @@ from pathlib import Path
 from aiohttp import WSMsgType, web
 from aiohttp.web_log import AccessLogger
 
-from .clips import ClipStore
+from .clips import ClipHistory, ClipStore
 from .controls import RateLimit, error_request_id, parse_command
 from .local_replays import LocalLobby
 from .session import Session
@@ -346,18 +346,23 @@ def create_app(
                 raise ValueError("Clip length must be 10, 15 or 30 seconds")
             if type(body["frame_id"]) is not int:
                 raise ValueError("Invalid capture")
+            selection = owner["session"].clip_history.select(
+                owner["session"], body["frame_id"], body["seconds"], body["camera"]
+            )
             if clip_lock.locked() or not clip_limiter.allow():
                 raise web.HTTPTooManyRequests(
                     text="Wait a moment before creating another clip"
                 )
-            package = owner["session"].clip_history.package(
-                owner["session"], body["frame_id"], body["seconds"], body["camera"]
-            )
         except (ValueError, TypeError, RecursionError) as exc:
             raise web.HTTPBadRequest(text=str(exc)) from exc
+
+        def build_and_save():
+            package = ClipHistory.build_package(*selection)
+            return clips.save(package)
+
         async with clip_lock:
             try:
-                result = await asyncio.to_thread(clips.save, package)
+                result = await asyncio.to_thread(build_and_save)
             except OSError as exc:
                 raise web.HTTPServiceUnavailable(text="Could not save clip") from exc
         return web.json_response(
@@ -391,6 +396,8 @@ def create_app(
             raise web.HTTPNotFound(
                 text="Clip unavailable; only the newest 50 clips are retained"
             ) from exc
+        except (ValueError, OSError) as exc:
+            raise web.HTTPServiceUnavailable(text="Clip is unreadable") from exc
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         title = escape(metadata["title"], quote=True)
         description = escape(metadata["description"], quote=True)

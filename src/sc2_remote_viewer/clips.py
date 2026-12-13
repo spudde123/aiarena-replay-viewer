@@ -7,6 +7,7 @@ import math
 import os
 import re
 import secrets
+import stat
 import time
 import zlib
 from collections import deque
@@ -25,9 +26,7 @@ class ClipHistory:
         self.frames = deque()
 
     def publish(self, sample, frame_id, replay):
-        self.frames.append(
-            (frame_id, sample, replay_snapshot(replay, sample, frame_id))
-        )
+        self.frames.append((frame_id, sample, replay))
         # Extra history accommodates the browser's presentation/network delay.
         cutoff = sample.game_loop - 40 * 22.4
         while self.frames and self.frames[0][1].game_loop < cutoff:
@@ -35,8 +34,9 @@ class ClipHistory:
         while len(self.frames) > 2400:
             self.frames.popleft()
 
-    def package(self, target, frame_id, seconds, camera):
-        end = next((f for f in self.frames if f[0] == frame_id), None)
+    def select(self, target, frame_id, seconds, camera):
+        validated_camera = validate_camera(camera)
+        end = next((f for f in reversed(self.frames) if f[0] == frame_id), None)
         if end is None or target.terrain is None:
             raise ValueError("That capture is no longer available; try again")
         frames = [
@@ -48,12 +48,17 @@ class ClipHistory:
         ]
         if not frames:
             raise ValueError("No tactical captures available")
+        return target.session_id, target.terrain, frames, validated_camera
+
+    @staticmethod
+    def build_package(session_id, terrain, frames, camera):
         packets = []
         previous_maps = None
-        for fid, sample, panels in frames:
+        for fid, sample, replay in frames:
+            panels = replay_snapshot(replay, sample, fid)
             state = {
                 **panels,
-                "session_id": target.session_id,
+                "session_id": session_id,
                 "frame_id": fid,
                 "game_loop": sample.game_loop,
                 "state": "paused",
@@ -68,7 +73,7 @@ class ClipHistory:
             packets.append(
                 {
                     "type": "scene",
-                    "session_id": target.session_id,
+                    "session_id": session_id,
                     "frame_id": fid,
                     "game_loop": sample.game_loop,
                     **sample.scene.public(previous_maps),
@@ -82,11 +87,14 @@ class ClipHistory:
         return {
             "version": 1,
             "created_at": time.time(),
-            "camera": validate_camera(camera),
-            "terrain": {"session_id": target.session_id, **target.terrain.public()},
+            "camera": camera,
+            "terrain": {"session_id": session_id, **terrain.public()},
             "frames": packets,
             "duration": (packets[-1]["game_loop"] - packets[0]["game_loop"]) / 22.4,
         }
+
+    def package(self, target, frame_id, seconds, camera):
+        return self.build_package(*self.select(target, frame_id, seconds, camera))
 
 
 def validate_camera(camera):
@@ -141,13 +149,30 @@ class ClipStore:
         if not path.is_file():
             raise FileNotFoundError("Clip unavailable")
         try:
-            return json.loads(self.metadata_path(clip_id).read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            # Also support old clips added after startup; expand each only once.
+            loaded = json.loads(self.metadata_path(clip_id).read_text(encoding="utf-8"))
+            if (
+                isinstance(loaded, dict)
+                and isinstance(loaded.get("title"), str)
+                and isinstance(loaded.get("description"), str)
+            ):
+                return loaded
+        except (FileNotFoundError, json.JSONDecodeError, ValueError, TypeError):
+            pass
+        # Also support old clips added after startup or damaged sidecars; expand once.
+        try:
             with gzip.open(path, "rt", encoding="utf-8") as stream:
                 metadata = self._sharing_metadata(json.load(stream))
-            self._write_metadata(clip_id, metadata)
-            return metadata
+        except (
+            EOFError,
+            zlib.error,
+            ValueError,
+            KeyError,
+            IndexError,
+            TypeError,
+        ) as exc:
+            raise ValueError("Clip metadata could not be read") from exc
+        self._write_metadata(clip_id, metadata)
+        return metadata
 
     def backfill_metadata(self):
         """Generate missing sidecars; one unreadable clip must not prevent startup."""
@@ -199,7 +224,9 @@ class ClipStore:
         path = self.path(clip_id)
         temporary = path.with_suffix(".tmp")
         try:
-            with gzip.open(temporary, "wt", encoding="utf-8") as stream:
+            with gzip.open(
+                temporary, "wt", encoding="utf-8", compresslevel=6
+            ) as stream:
                 json.dump(package, stream, separators=(",", ":"), allow_nan=False)
             self._write_metadata(clip_id, self._sharing_metadata(package))
             os.replace(temporary, path)
@@ -208,14 +235,23 @@ class ClipStore:
             raise
         finally:
             temporary.unlink(missing_ok=True)
-        files = sorted(
-            self.root.glob("*.json.gz"), key=lambda p: (p.stat().st_mtime_ns, p.name)
-        )
-        for old in files[:-50]:
+        files = []
+        for candidate in self.root.glob("*.json.gz"):
+            candidate_id = candidate.name.removesuffix(".json.gz")
+            if not CLIP_ID.fullmatch(candidate_id):
+                continue
+            try:
+                info = candidate.lstat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files.append(
+                    (info.st_mtime_ns, candidate.name, candidate, candidate_id)
+                )
+        files.sort()
+        for _, _, old, old_id in files[:-50]:
             old.unlink(missing_ok=True)
-            self.metadata_path(old.name.removesuffix(".json.gz")).unlink(
-                missing_ok=True
-            )
+            self.metadata_path(old_id).unlink(missing_ok=True)
         return {
             "id": clip_id,
             "url": f"/clips/{clip_id}",
