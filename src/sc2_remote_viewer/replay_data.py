@@ -90,7 +90,7 @@ class Economy:
             tuple(resource_losses(stats, category) for category in CATEGORIES),
         )
 
-    def public(self, current_loop):
+    def raw_public(self):
         losses = {
             name.lower(): loss.public() if loss else None
             for name, loss in zip(CATEGORIES, self.losses)
@@ -103,7 +103,6 @@ class Economy:
             ).public()
         return {
             "sample_loop": self.loop,
-            "age_loops": current_loop - self.loop,
             "minerals": self.minerals,
             "vespene": self.vespene,
             "mineral_income": self.mineral_income,
@@ -113,6 +112,12 @@ class Economy:
             "supply_cap": self.supply_cap,
             "losses": losses,
             "total_losses": total,
+        }
+
+    def public(self, current_loop):
+        return {
+            **self.raw_public(),
+            "age_loops": current_loop - self.loop,
         }
 
 
@@ -285,6 +290,28 @@ class ReplayData:
             "build": self.build,
             "duration_loops": self.duration_loops,
             "participants": [p.public() for p in self.participants],
+        }
+
+    def export_timeline(self):
+        return {
+            **self.metadata(),
+            "tracker_available": self.tracker is not None,
+            "deaths_available": bool(self.tracker and self.tracker.deaths_available),
+            "error": self.error,
+            "timelines": {
+                str(t.player_id): [e.raw_public() for e in t.samples]
+                for t in (self.tracker.players if self.tracker else ())
+            },
+            "deaths": [
+                [d.loop, d.owner, d.name]
+                for d in (
+                    self.tracker.deaths
+                    if self.tracker and self.tracker.deaths_available
+                    else ()
+                )
+                if d.owner in self._participant_ids
+            ],
+            "chat": [c.public() for c in self.chat] if self.chat is not None else None,
         }
 
     def at(self, loop):

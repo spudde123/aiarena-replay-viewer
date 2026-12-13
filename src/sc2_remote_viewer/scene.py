@@ -20,6 +20,7 @@ class Grid:
     height: int
     data: bytes
     _b64: str | None = field(default=None, init=False, repr=False, compare=False)
+    _b64_bits: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def public(self):
         encoded = self._b64
@@ -31,6 +32,21 @@ class Grid:
             "height": self.height,
             "data": encoded,
             "encoding": "u8-base64",
+            "origin": "bottom_left",
+        }
+
+    def public_bits(self):
+        encoded = self._b64_bits
+        if encoded is None:
+            bits = (np.frombuffer(self.data, dtype=np.uint8) != 0).astype(np.uint8)
+            packed = np.packbits(bits, bitorder="big").tobytes()
+            encoded = base64.b64encode(packed).decode("ascii")
+            object.__setattr__(self, "_b64_bits", encoded)
+        return {
+            "width": self.width,
+            "height": self.height,
+            "data": encoded,
+            "encoding": "u1-base64",
             "origin": "bottom_left",
         }
 
