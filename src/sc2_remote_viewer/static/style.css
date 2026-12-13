@@ -733,6 +733,9 @@ progress::-moz-progress-bar {
   display: grid;
   gap: 10px;
 }
+#library-empty {
+  margin-top: 14px;
+}
 .cached-match-item {
   display: flex;
   align-items: center;
