@@ -484,7 +484,7 @@
         const m = await this.fetchManifest();
         this.notifyProgress();
         if (m.status === 'error') {
-          throw new Error(m.error || 'Replay baking failed');
+          throw new Error(m.error || 'Replay processing failed');
         }
         if (m.chunks && m.chunks.length > 0) {
           return m;

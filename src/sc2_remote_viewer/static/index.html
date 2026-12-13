@@ -2,17 +2,17 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="Watch StarCraft II AI Arena replays in your browser, with full timeline scrubbing, 3D units, and replay analysis.">
+<meta name="description" content="Watch StarCraft II bot matches from aiarena.net in your browser, with timeline scrubbing, 3D units, and replay analysis.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SC2 Replay">
-<meta property="og:title" content="SC2 Replay · Remote viewer">
-<meta property="og:description" content="Watch StarCraft II AI Arena replays in your browser, with full timeline scrubbing, 3D units, and replay analysis.">
+<meta property="og:title" content="AI Arena Replay Viewer">
+<meta property="og:description" content="Watch StarCraft II bot matches from aiarena.net in your browser, with timeline scrubbing, 3D units, and replay analysis.">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="SC2 Replay · Remote viewer">
-<meta name="twitter:description" content="Watch StarCraft II AI Arena replays in your browser, with full timeline scrubbing, 3D units, and replay analysis.">
+<meta name="twitter:title" content="AI Arena Replay Viewer">
+<meta name="twitter:description" content="Watch StarCraft II bot matches from aiarena.net in your browser, with timeline scrubbing, 3D units, and replay analysis.">
 <meta name="theme-color" content="#101820">
 <!-- public-sharing-url -->
-<title>SC2 Replay · Remote viewer</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
+<title>AI Arena Replay Viewer</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
 <body>
 <a class="skip-link" href="#workspace">Skip to replay</a>
 <header class="app-header">
@@ -33,7 +33,7 @@
             <canvas id="tactical-canvas" aria-label="Tactical 3D replay: drag to pan, scroll to zoom, click a player unit to inspect" tabindex="0"></canvas>
             <div id="scene-hud" class="scene-hud"><div><span id="scene-status" role="status">Loading…</span></div><label class="unit-size-control" for="unit-size">Unit size <input id="unit-size" type="range" min="1" max="3" step="0.1" value="2" title="Local visual size; buildings and resources stay fixed"><output id="unit-size-value" for="unit-size">2.0×</output></label><button id="scene-reset" class="quiet">Fit map</button><p id="scene-hover">Drag to pan · scroll to zoom · click a player unit to inspect</p></div>
             <section id="unit-popup" class="unit-inspector unit-popup" hidden aria-label="Selected unit"><div class="unit-inspector-heading"><div><p class="eyebrow">UNIT INSPECTOR</p><h3 id="unit-selected-title">No unit selected</h3></div><button id="unit-clear" class="text-button" disabled>Clear</button></div><div id="unit-detail" class="unit-detail"><p class="empty-state">Choose a unit from the roster, or open a type from Inventory.</p></div></section>
-            <div id="scene-empty" class="scene-empty"><span class="empty-orbit" aria-hidden="true">◈</span><h2 id="scene-empty-title">Loading replay…</h2><p id="scene-empty-detail">Preparing terrain and baked timeline chunks.</p></div>
+            <div id="scene-empty" class="scene-empty"><span class="empty-orbit" aria-hidden="true">◈</span><h2 id="scene-empty-title">Loading replay…</h2><p id="scene-empty-detail">Preparing terrain and replay timeline.</p></div>
           </div>
           <aside id="match-dock" class="match-dock" aria-label="Insights" hidden>
             <div class="match-dock-heading"><span class="eyebrow">INSIGHTS</span><button id="dock-toggle" class="text-button" aria-keyshortcuts="h" title="Show/hide insights (H)" aria-expanded="true" aria-controls="match-dock-content">Hide</button></div>

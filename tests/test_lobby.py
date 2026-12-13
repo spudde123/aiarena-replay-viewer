@@ -64,7 +64,7 @@ def test_lobby_queue_capacity_dedup_and_admin_clear(tmp_path):
         lobby.request("6")
     assert lobby.request("clear-secret") == {"status": "cleared", "count": 5}
     assert lobby.public()["queue"] == []
-    with pytest.raises(ValueError, match="No active replay bake"):
+    with pytest.raises(ValueError, match="No active replay processing"):
         lobby.request("stop-secret")
 
 

@@ -56,8 +56,8 @@ function updateScrubber({ manifest, playheadLoop, buffering }) {
     $('#connection-dot').dataset.state = 'connected';
   } else if (manifest.status === 'baking') {
     $('#buffer-status').textContent = buffering
-      ? `Buffering… (${pct}% baked)`
-      : `Baking in background · ${pct}% ready`;
+      ? `Buffering… (${pct}% processed)`
+      : `Processing in background · ${pct}% ready`;
     connection.textContent = `Buffering ${pct}%`;
     $('#connection-dot').dataset.state = 'connected';
   } else if (manifest.status === 'starting') {
@@ -373,7 +373,7 @@ async function enter() {
   connection.textContent = 'Loading…';
   $('#scene-empty-title').textContent = 'Loading replay…';
   $('#scene-empty-detail').textContent =
-    'Preparing terrain and baked timeline chunks.';
+    'Preparing terrain and replay timeline.';
   try {
     await timelinePlayer.start(timelineId, {
       onUpdate: updateScrubber,

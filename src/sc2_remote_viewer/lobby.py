@@ -16,7 +16,7 @@ log = logging.getLogger(__name__)
 
 def match_id(value):
     if not isinstance(value, str) or not re.fullmatch(r"[1-9][0-9]{0,9}", value):
-        raise ValueError("Enter a positive numeric AI Arena match ID")
+        raise ValueError("Enter a positive numeric aiarena.net match ID")
     if int(value) > 2147483647:
         raise ValueError("Match ID is out of range")
     return value
@@ -104,7 +104,7 @@ class Lobby:
         if self.is_end_request(value):
             job = self.current_job
             if self.phase != "baking" or job is None:
-                raise ValueError("No active replay bake to cancel")
+                raise ValueError("No active replay processing to cancel")
             if not job.cancelled:
                 job.cancelled = True
                 asyncio.create_task(job.cancel())
@@ -124,7 +124,7 @@ class Lobby:
                 "url": f"/watch/{existing['timeline_id']}",
             }
         if value == self.active or value in self.queue:
-            raise ValueError("That match is already queued or baking")
+            raise ValueError("That match is already queued or processing")
         if len(self.queue) >= 5:
             raise ValueError("The waiting queue is full (maximum 5)")
         # No await between validation and admission: atomic on the event loop.
@@ -232,7 +232,7 @@ class Lobby:
                     status="error",
                     error=str(exc)
                     if isinstance(exc, ValueError)
-                    else "Replay could not be baked. Check the server's SC2 build, map/data installation and engine log.",
+                    else "Replay could not be processed. Check the server's SC2 build, map/data installation and engine log.",
                 )
             finally:
                 self.phase = "closing"

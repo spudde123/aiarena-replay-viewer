@@ -139,11 +139,11 @@ test('local lobby filters literal filenames, queues catalog IDs, and links cache
     '/watch/l1234_s8_p0',
   );
 
-  // Cached local replay shows Watch link, uncached replay shows Bake button
+  // Cached local replay shows Watch link, uncached replay shows Process button
   const list = ui.get('local-replays');
   assert.equal(list.children.length, 2);
   assert.equal(list.children[0].children[1].href, '/watch/l1234_s8_p0');
-  assert.equal(list.children[1].children[1].textContent, 'Bake');
+  assert.equal(list.children[1].children[1].textContent, 'Process');
 
   // Filter and submit uncached replay
   ui.get('replay-filter').value = 'ΒETA';

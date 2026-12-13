@@ -110,12 +110,12 @@
               )
             : 0;
         const sizeMb = (item.size_bytes / 1048576).toFixed(1);
-        meta.textContent = `${item.map_name || 'Unknown map'} · ${fmtTime(item.duration_loops)} · ${item.status === 'baking' ? `Baking ${pct}%` : `Ready · ${sizeMb} MB`}`;
+        meta.textContent = `${item.map_name || 'Unknown map'} · ${fmtTime(item.duration_loops)} · ${item.status === 'baking' ? `Processing ${pct}%` : `Ready · ${sizeMb} MB`}`;
         info.append(title, meta);
         const link = document.createElement('a');
         link.className = 'primary button-link';
         link.href = item.url;
-        link.textContent = item.status === 'baking' ? 'Watch live bake' : 'Watch';
+        link.textContent = item.status === 'baking' ? 'Watch live' : 'Watch';
         li.append(info, link);
         return li;
       }),
@@ -123,7 +123,7 @@
     $('library-empty').hidden = visible.length > 0;
     $('library-empty').textContent = all.length
       ? 'No matching cached replays.'
-      : 'No baked replays cached yet. Queue a match below to bake it.';
+      : 'No processed replays cached yet. Queue a match below to process it.';
   }
 
   function renderFiles() {
@@ -158,7 +158,7 @@
           const link = document.createElement('a');
           link.className = 'primary button-link';
           link.href = cached.url;
-          link.textContent = cached.status === 'baking' ? 'Baking…' : 'Watch';
+          link.textContent = cached.status === 'baking' ? 'Processing…' : 'Watch';
           item.append(name, link);
           return item;
         }
@@ -167,8 +167,8 @@
         button.className = 'quiet';
         const active = file.id === latest.active;
         const queued = latest.queue.includes(file.id);
-        button.textContent = active ? 'Baking' : queued ? 'Queued' : 'Bake';
-        button.setAttribute('aria-label', `Bake ${file.name}`);
+        button.textContent = active ? 'Processing' : queued ? 'Queued' : 'Process';
+        button.setAttribute('aria-label', `Process ${file.name}`);
         button.disabled =
           submitting ||
           rescanning ||
@@ -206,16 +206,19 @@
     $('match-form').hidden = local;
     $('local-picker').hidden = !local;
     if (local) {
+      if ($('lobby-heading')) {
+        $('lobby-heading').textContent = 'SC2 Replay Viewer';
+      }
       $('lobby-description').textContent =
-        'Watch any cached local replay immediately, or bake a file from the folder below.';
+        'Watch local StarCraft II replays in your browser. Open a cached match below, or process a file from the folder.';
       $('request-title').textContent = 'Local replays';
       $('request-description').textContent =
-        'Bake a file to add it to the cached library (sorted newest first).';
+        'Process a file to add it to the cached library (sorted newest first).';
     }
     $('current-title').setAttribute('data-local', String(local));
     setText(
       'current-title',
-      data.active ? `Baking ${label(data.active)}` : 'Baker idle',
+      data.active ? `Processing ${label(data.active)}` : 'Ready',
     );
     const progress = data.progress;
     const pct =
@@ -229,15 +232,15 @@
       'current-detail',
       data.phase === 'loading'
         ? local
-          ? 'Opening the local replay and starting SC2…'
-          : 'Downloading replay and starting SC2…'
+          ? 'Opening local replay and starting SC2…'
+          : 'Downloading replay from aiarena.net and starting SC2…'
         : data.phase === 'baking'
-          ? `Capturing chunks… ${pct}% (${fmtTime(progress?.buffered_loops)} / ${fmtTime(progress?.duration_loops)})`
+          ? `Processing replay… ${pct}% (${fmtTime(progress?.buffered_loops)} / ${fmtTime(progress?.duration_loops)})`
           : data.phase === 'closing'
-            ? 'Finalizing timeline and closing SC2…'
+            ? 'Finishing up and closing SC2…'
             : data.phase === 'error'
               ? 'Replay engine cleanup failed. An operator must restart the server.'
-              : 'Pick a cached match below or queue a new replay to bake.',
+              : 'Pick a ready match below or queue a new replay to process.',
     );
     const bar = $('bake-progress');
     bar.hidden = data.phase !== 'baking';
@@ -245,7 +248,7 @@
       bar.value = pct / 100;
     }
     $('join-match').hidden = !data.active_url;
-    setText('join-match-label', 'Watch while baking');
+    setText('join-match-label', 'Watch while processing');
     if (data.active_url) {
       $('join-match').href = data.active_url;
     }
@@ -265,7 +268,7 @@
     }
     $('queue-empty').hidden = data.queue.length > 0;
     const history = data.history.map((entry) => ({
-      text: `${label(entry.match_id)} · ${entry.status === 'error' ? entry.error : entry.status === 'stopped' ? 'Bake cancelled by administrator' : 'Baked and cached'}`,
+      text: `${label(entry.match_id)} · ${entry.status === 'error' ? entry.error : entry.status === 'stopped' ? 'Processing cancelled by administrator' : 'Processed and cached'}`,
       className: entry.status === 'error' ? 'lobby-error' : '',
     }));
     const key = JSON.stringify(history);
@@ -337,12 +340,12 @@
       }
       notice.textContent =
         data.status === 'cleared'
-          ? `Cleared ${data.count} waiting bakes.`
+          ? `Cleared ${data.count} queued replays.`
           : data.status === 'ending'
-            ? `Cancelling bake for ${label(data.match_id)}.`
+            ? `Cancelling processing for ${label(data.match_id)}.`
             : data.status === 'baking'
-              ? `${label(data.match_id)} is already baking.`
-              : `${label(data.match_id)} queued to bake.`;
+              ? `${label(data.match_id)} is already processing.`
+              : `${label(data.match_id)} queued for processing.`;
       notice.dataset.tone = 'success';
       $('match-id').value = '';
       await refresh();
