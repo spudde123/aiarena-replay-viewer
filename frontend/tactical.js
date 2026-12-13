@@ -64,8 +64,9 @@ class TacticalView {
   constructor() {
     this.canvas = $('tactical-canvas');
     this.active = false;
-    this.ws = null;
     this.epoch = 0;
+    this.blendFraction = 1;
+    this.allowBlend = false;
     this.firing = new FiringPulses();
     this.types = new Map();
     this.typeKeys = new Map();
@@ -539,107 +540,6 @@ class TacticalView {
     }
     return hit ? hit.object.tags[hit.instanceId] : null;
   }
-  async start(token) {
-    this.stop();
-    const epoch = this.epoch;
-    this.active = true;
-    this.next = this.previous = null;
-    this.fail('Loading raw terrain…');
-    $('order-overlay').hidden = false;
-    this.initialize();
-    this.input.setBlocked($('end-match-dialog').open);
-    this.input.setActive(true);
-    this.resize();
-    const response = await fetch('/terrain.json', {
-      signal: AbortSignal.timeout(10000),
-      cache: 'no-store',
-    });
-    if (!response.ok) {
-      throw new Error(await response.text());
-    }
-    const terrain = await response.json();
-    if (!this.active || epoch !== this.epoch) {
-      return;
-    }
-    if (this.terrain?.session_id !== terrain.session_id) {
-      this.build(terrain);
-    }
-    await this.assets.load();
-    if (!this.active || epoch !== this.epoch) {
-      return;
-    }
-    this.previous = this.next = null;
-    this.problem = null;
-    this.maps = { visibility: null, creep: null };
-    this.appliedMaps = null;
-    this.mapFrame = -1;
-    this.coveredFrame = -1;
-    this.lastStateFrame = -1;
-    this.lastStatusText = '';
-    this.firing.reset();
-    await new Promise((resolve, reject) => {
-      const ws = new WebSocket(
-        `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/scene`,
-      );
-      this.ws = ws;
-      let streamError = null;
-      const timeout = setTimeout(() => {
-        streamError = 'Scene stream timed out';
-        ws.close();
-        reject(new Error(streamError));
-      }, 10000);
-      ws.onopen = () => ws.send(JSON.stringify({ token }));
-      ws.onmessage = (event) => {
-        if (!this.active || epoch !== this.epoch) {
-          return;
-        }
-        try {
-          const packet = JSON.parse(event.data);
-          if (
-            packet.type !== 'scene' ||
-            packet.session_id !== terrain.session_id
-          ) {
-            throw new Error('Scene session mismatch');
-          }
-          if (packet.units.length > 8192) {
-            throw new Error('Scene unit limit exceeded');
-          }
-          clearTimeout(timeout);
-          this.previous = this.next;
-          this.next = { ...packet, received: performance.now() };
-          for (const field of ['visibility', 'creep']) {
-            if (packet[field]) {
-              this.maps[field] = this.decodeMapGrid(packet[field]);
-            } else if (packet[`${field}_available`] === false) {
-              this.maps[field] = null;
-            }
-          }
-          this.next.maps = { ...this.maps };
-          this.players = new Map(
-            (packet.state.replay?.participants || []).map((p) => [p.id, p]),
-          );
-          resolve();
-        } catch (error) {
-          clearTimeout(timeout);
-          streamError = String(error);
-          this.fail(streamError);
-          ws.close();
-          reject(error);
-        }
-      };
-      ws.onerror = () => {
-        clearTimeout(timeout);
-        reject(new Error('Scene connection failed'));
-      };
-      ws.onclose = () => {
-        clearTimeout(timeout);
-        if (this.active && epoch === this.epoch && !streamError) {
-          this.fail('Scene stream disconnected; reconnect to resume.');
-        }
-        reject(new Error(streamError || 'Scene stream closed'));
-      };
-    });
-  }
   cameraView() {
     return this.camera
       ? {
@@ -649,7 +549,7 @@ class TacticalView {
         }
       : null;
   }
-  async startClip(terrain, camera) {
+  async startTimeline(terrain, camera = null) {
     this.stop();
     const epoch = this.epoch;
     this.active = true;
@@ -665,6 +565,8 @@ class TacticalView {
       return;
     }
     this.previous = this.next = null;
+    this.blendFraction = 1;
+    this.allowBlend = false;
     this.problem = null;
     this.maps = { visibility: null, creep: null };
     this.appliedMaps = null;
@@ -682,16 +584,34 @@ class TacticalView {
       this.controls.update();
     }
   }
-  presentClip(packet) {
-    this.previous = null;
-    this.next = {
+  async startClip(terrain, camera) {
+    return this.startTimeline(terrain, camera);
+  }
+  presentTimeline(packet, nextPacket = null, fraction = 1, allowBlend = false) {
+    const now = performance.now();
+    this.previous = {
       ...packet,
-      received: performance.now(),
-      maps: { visibility: packet.visibility, creep: packet.creep },
+      received: packet.received ?? now,
+      maps: { visibility: packet.visibility ?? null, creep: packet.creep ?? null },
     };
+    this.next = nextPacket
+      ? {
+          ...nextPacket,
+          received: nextPacket.received ?? now,
+          maps: {
+            visibility: nextPacket.visibility ?? null,
+            creep: nextPacket.creep ?? null,
+          },
+        }
+      : this.previous;
+    this.blendFraction = fraction;
+    this.allowBlend = Boolean(allowBlend && nextPacket);
     this.players = new Map(
       (packet.state.replay?.participants || []).map((p) => [p.id, p]),
     );
+  }
+  presentClip(packet) {
+    this.presentTimeline(packet, null, 1, false);
   }
   setInputBlocked(value) {
     this.input?.setBlocked(value);
@@ -705,10 +625,6 @@ class TacticalView {
     this.active = false;
     this.epoch++;
     this.pendingHover = null;
-    if (this.ws) {
-      this.ws.close();
-    }
-    this.ws = null;
     $('unit-popup').hidden = true;
     $('order-overlay').hidden = true;
   }
@@ -899,20 +815,19 @@ class TacticalView {
     }
     const a = this.previous;
     const b = this.next;
-    const interval = a ? b.received - a.received : 0;
     const allow =
+      this.allowBlend &&
       a &&
+      b &&
+      a !== b &&
       !a.state.paused &&
       !b.state.paused &&
-      a.state.speed === b.state.speed &&
       b.game_loop > a.game_loop &&
-      b.game_loop - a.game_loop <= 64 &&
-      interval > 0 &&
-      interval < 250;
+      b.game_loop - a.game_loop <= 64;
     const fraction = allow
-      ? Math.min(1, (performance.now() - b.received) / interval)
+      ? Math.max(0, Math.min(1, this.blendFraction))
       : 1;
-    this.presented = fraction < 1 ? a : b;
+    this.presented = allow && fraction < 1 ? a : b;
     this.rows = blendRows(a?.units || [], b.units, fraction, allow);
     const packet = this.presented;
     const now = performance.now();

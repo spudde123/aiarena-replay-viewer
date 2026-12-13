@@ -7,30 +7,40 @@ export function decodeGrid(grid) {
     height < 1 ||
     width > 1024 ||
     height > 1024 ||
-    encoding !== 'u8-base64' ||
+    (encoding !== 'u8-base64' && encoding !== 'u1-base64') ||
     grid.origin !== 'bottom_left'
   ) {
     throw new Error('Invalid tactical grid');
   }
   const length = width * height;
+  const packed = encoding === 'u1-base64';
+  const expectedBytes = packed ? (length + 7) >> 3 : length;
   if (typeof grid.data !== 'string') {
     throw new Error('Invalid tactical grid data');
   }
+  let raw;
   if (typeof Uint8Array.fromBase64 === 'function') {
-    const bytes = Uint8Array.fromBase64(grid.data);
-    if (bytes.length !== length) {
+    raw = Uint8Array.fromBase64(grid.data);
+    if (raw.length !== expectedBytes) {
       throw new Error('Invalid tactical grid length');
     }
-    return bytes;
+  } else {
+    // Older browsers: avoid a string iterator and a callback for every byte.
+    const binary = atob(grid.data);
+    if (binary.length !== expectedBytes) {
+      throw new Error('Invalid tactical grid length');
+    }
+    raw = new Uint8Array(expectedBytes);
+    for (let i = 0; i < expectedBytes; i++) {
+      raw[i] = binary.charCodeAt(i);
+    }
   }
-  // Older browsers: avoid a string iterator and a callback for every byte.
-  const binary = atob(grid.data);
-  if (binary.length !== length) {
-    throw new Error('Invalid tactical grid length');
+  if (!packed) {
+    return raw;
   }
   const bytes = new Uint8Array(length);
   for (let i = 0; i < length; i++) {
-    bytes[i] = binary.charCodeAt(i);
+    bytes[i] = (raw[i >> 3] >> (7 - (i & 7))) & 1;
   }
   return bytes;
 }

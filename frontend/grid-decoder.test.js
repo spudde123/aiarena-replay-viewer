@@ -136,7 +136,7 @@ for (const mode of ['native', 'fallback']) {
         { height: Infinity },
         { width: '1' },
         { origin: 'top_left' },
-        { encoding: 'u1-base64' },
+        { encoding: 'u2-base64' },
       ]) {
         assert.throws(
           () => decodeGrid({ ...input, ...patch }),
@@ -144,5 +144,30 @@ for (const mode of ['native', 'fallback']) {
         );
       }
       assert.equal(calls(), 0);
+    }));
+
+  test(`${mode} grid decoder unpacks MSB-first u1-base64 bit masks`, () =>
+    withDecoder(mode, () => {
+      // 9 cells (3x3): bits 1,0,1,1,0,0,1,0 | 1,0,0,0,0,0,0,0 => 0b10110010=0xb2, 0b10000000=0x80
+      const packed = Buffer.from([0xb2, 0x80]).toString('base64');
+      const decoded = decodeGrid({
+        width: 3,
+        height: 3,
+        encoding: 'u1-base64',
+        origin: 'bottom_left',
+        data: packed,
+      });
+      assert.deepEqual([...decoded], [1, 0, 1, 1, 0, 0, 1, 0, 1]);
+      assert.throws(
+        () =>
+          decodeGrid({
+            width: 3,
+            height: 3,
+            encoding: 'u1-base64',
+            origin: 'bottom_left',
+            data: Buffer.from([0xb2]).toString('base64'),
+          }),
+        /Invalid tactical grid length/,
+      );
     }));
 }
