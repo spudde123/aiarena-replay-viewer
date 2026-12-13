@@ -148,3 +148,102 @@ def test_local_timeline_id_changes_when_file_changes(tmp_path):
     assert first != second
     with pytest.raises(FileNotFoundError):
         TimelineStore(tmp_path).bootstrap_bytes("../escape")
+
+
+def test_compact_detail_round_trip_and_zero_delta_on_movement():
+    from sc2_remote_viewer.capture import Sample
+    from sc2_remote_viewer.production import Product
+    from sc2_remote_viewer.scene import Scene
+    from sc2_remote_viewer.timeline import decode_compact_detail, encode_compact_detail
+    from sc2_remote_viewer.units import Order, Position, Unit, UnitScene, Vitals
+
+    marine = Product(48, "Marine", is_structure=False)
+    medivac = Product(54, "Medivac", is_structure=False)
+    scv = Product(45, "SCV", is_structure=False)
+    type_names = {48: "Marine", 54: "Medivac", 45: "SCV"}
+
+    u1_f0 = Unit(
+        1001,
+        1,
+        marine,
+        Vitals(45.0, 45.0, 0.0, 0.0, 0.0, 0.0),
+        Position(10.25, 20.5, 8.0),
+        1.0,
+        upgrades=(1, 0, 0),
+        harvesters=(0, 0),
+        cargo=(None, None),
+        flying=False,
+        burrowed=None,
+        hallucination=False,
+        orders=(Order(16, "Move", None, target_position=Position(30.0, 40.0)),),
+        focus_position=Position(10.25, 20.5, 8.0),
+    )
+    u1_f1 = replace(
+        u1_f0,
+        position=Position(12.5, 21.0, 8.0),
+        focus_position=Position(12.5, 21.0, 8.0),
+    )
+    loaded = Unit(
+        1002,
+        1,
+        scv,
+        Vitals(45.0, 45.0, 0.0, 0.0, 0.0, 0.0),
+        None,
+        1.0,
+        flying=None,
+        burrowed=True,
+        hallucination=True,
+        orders=None,
+        container_tag=1003,
+        focus_position=Position(15.0, 15.0, 12.0),
+    )
+    transport = Unit(
+        1003,
+        1,
+        medivac,
+        Vitals(150.0, 150.0, 0.0, 0.0, 50.0, 200.0),
+        Position(15.0, 15.0, 12.0),
+        1.0,
+        cargo=(1, 8),
+        flying=True,
+        orders=(Order(394, "MedivacTrain", 0.5, product=marine),),
+        passengers=(1002,),
+        focus_position=Position(15.0, 15.0, 12.0),
+    )
+
+    row1_f0 = ("1001", 48, 1, 10.25, 20.5, 8.0, 0.5, 0, 1.0, 1.0, 0, None)
+    row1_f1 = ("1001", 48, 1, 12.5, 21.0, 8.0, 0.5, 0, 1.0, 1.0, 0, None)
+    row3 = ("1003", 54, 1, 15.0, 15.0, 12.0, 1.0, 0, 1.0, 1.0, 1, None)
+
+    for u, r in ((u1_f0, row1_f0), (loaded, None), (transport, row3)):
+        compact = encode_compact_detail(u, r, type_names)
+        assert decode_compact_detail(compact, r, type_names) == u.public()
+
+    b = ChunkBuilder(type_names=type_names)
+    b.add(
+        1,
+        Sample(
+            0,
+            0.0,
+            units=UnitScene((u1_f0, loaded, transport), (1001, 1002, 1003)),
+            scene=Scene((row1_f0, row3), None, None),
+        ),
+    )
+    b.add(
+        2,
+        Sample(
+            8,
+            0.1,
+            units=UnitScene((u1_f1, loaded, transport), (1001, 1002, 1003)),
+            scene=Scene((row1_f1, row3), None, None),
+        ),
+    )
+    chunk = b.finish(0)
+    # Moving unit u1 changed position only -> must NOT appear in details_delta!
+    assert chunk["frames"][1]["details_delta"] == {"set": [], "del": []}
+    decoded = decode_chunk_frames(chunk, type_names=type_names)
+    by_tag = {d["tag"]: d for d in decoded[1]["details"]}
+    assert by_tag["1001"]["position"] == {"x": 12.5, "y": 21.0, "z": 8.0}
+    assert by_tag["1002"]["position"] is None
+    assert by_tag["1002"]["focus_source"] == "transport"
+    assert by_tag["1003"]["passengers"] == ["1002"]

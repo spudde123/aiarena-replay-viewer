@@ -3,6 +3,133 @@
   const MAX_CACHED_CHUNKS = 8;
   const WINDOW_LOOPS = 336;
 
+  function triDecode(bits) {
+    return bits === 0 ? null : bits === 2;
+  }
+
+  function decodeOrder(row) {
+    if (!Array.isArray(row)) {
+      return row;
+    }
+    const prod = row[3] ?? null;
+    const tpos = row[6] ?? null;
+    return {
+      ability_id: row[0],
+      name: row[1],
+      progress: row[2] ?? null,
+      product: prod
+        ? { id: prod[0], name: prod[1], kind: prod[2], is_structure: prod[3] }
+        : null,
+      target_tag: row[4] ?? null,
+      target_name: row[5] ?? null,
+      target_position: tpos
+        ? { x: tpos[0], y: tpos[1], z: tpos.length > 2 ? tpos[2] : null }
+        : null,
+    };
+  }
+
+  function detailTag(item) {
+    return Array.isArray(item) ? item[0] : item.tag;
+  }
+
+  function expandDetail(item, unitRow, typeNames) {
+    if (!item || !Array.isArray(item)) {
+      return item || null;
+    }
+    const tag = item[0];
+    const playerId = item[1];
+    const typeId = item[2];
+    const name =
+      item[3] !== null && item[3] !== undefined
+        ? item[3]
+        : typeNames?.get(typeId) || `Type #${typeId}`;
+    const v = item[4];
+    const bp = item[5] ?? null;
+    const flags = item[6] || 0;
+    const flying = triDecode(flags & 3);
+    const burrowed = triDecode((flags >> 2) & 3);
+    const hallucination = triDecode((flags >> 4) & 3);
+    const isStructure = Boolean(flags & 64);
+    const loaded = Boolean(flags & 128);
+    const canFocus = Boolean(flags & 256);
+    const focusTransport = Boolean(flags & 512);
+    const posIsNone = Boolean(flags & 1024);
+
+    const upgRaw = item[7];
+    const upg =
+      upgRaw === 0
+        ? [0, 0, 0]
+        : upgRaw == null
+          ? [null, null, null]
+          : [upgRaw[0], upgRaw[1], upgRaw[2]];
+    const harvRaw = item[8];
+    const harv =
+      harvRaw === 0
+        ? [0, 0]
+        : harvRaw == null
+          ? [null, null]
+          : [harvRaw[0], harvRaw[1]];
+    const cargoRaw = item[9];
+    const cargo = cargoRaw == null ? [null, null] : [cargoRaw[0], cargoRaw[1]];
+    const ordersRaw = item[10];
+    const orders =
+      ordersRaw === 0
+        ? []
+        : ordersRaw == null
+          ? null
+          : ordersRaw.map(decodeOrder);
+    const omittedOrders = item[11] || 0;
+    const passengers = item[12] ? [...item[12]] : [];
+    const omittedPassengers = item[13] || 0;
+    const containerTag = item[14] ?? null;
+    const posRaw = item[15] ?? null;
+    let position = null;
+    if (posRaw !== null) {
+      position = {
+        x: posRaw[0],
+        y: posRaw[1],
+        z: posRaw.length > 2 ? posRaw[2] : null,
+      };
+    } else if (!posIsNone && unitRow) {
+      position = { x: unitRow[3], y: unitRow[4], z: unitRow[5] };
+    }
+    return {
+      tag,
+      player_id: playerId,
+      type_id: typeId,
+      name,
+      is_structure: isStructure,
+      health: v[0],
+      health_max: v[1],
+      build_progress: bp,
+      loaded,
+      vitals: {
+        health: v[0],
+        health_max: v[1],
+        shield: v[2],
+        shield_max: v[3],
+        energy: v[4],
+        energy_max: v[5],
+      },
+      position,
+      upgrades: { attack: upg[0], armor: upg[1], shield: upg[2] },
+      assigned_harvesters: harv[0],
+      ideal_harvesters: harv[1],
+      cargo_taken: cargo[0],
+      cargo_max: cargo[1],
+      flying,
+      burrowed,
+      hallucination,
+      orders,
+      omitted_orders: omittedOrders,
+      passengers,
+      omitted_passengers: omittedPassengers,
+      container_tag: containerTag,
+      can_focus: canFocus,
+      focus_source: canFocus ? (focusTransport ? 'transport' : 'unit') : null,
+    };
+  }
+
   function decodeChunk(chunk) {
     const unitsMap = new Map();
     const detailsMap = new Map();
@@ -43,14 +170,14 @@
       if (raw.details) {
         detailsMap.clear();
         for (const item of raw.details) {
-          detailsMap.set(item.tag, item);
+          detailsMap.set(detailTag(item), item);
         }
       } else if (raw.details_delta) {
         for (const tag of raw.details_delta.del) {
           detailsMap.delete(tag);
         }
         for (const item of raw.details_delta.set) {
-          detailsMap.set(item.tag, item);
+          detailsMap.set(detailTag(item), item);
         }
       }
 
@@ -58,6 +185,7 @@
         frame_id: raw.frame_id,
         game_loop: raw.game_loop,
         units: [...unitsMap.values()],
+        unitsByTag: new Map(unitsMap),
         omitted_units: raw.omitted_units || 0,
         creep_available: Boolean(raw.creep_available),
         creep,
@@ -66,7 +194,6 @@
         details_error: raw.details_error || null,
         omitted_details: raw.omitted_details || 0,
         detailsByTag: new Map(detailsMap),
-        details: [...detailsMap.values()],
       });
     }
     return {
@@ -153,22 +280,53 @@
     };
   }
 
-  function filterRoster(frame, sessionId, query) {
+  function rosterRow(item, typeNames) {
+    if (!Array.isArray(item)) {
+      return item;
+    }
+    const typeId = item[2];
+    const flags = item[6] || 0;
+    const v = item[4];
+    return {
+      tag: item[0],
+      player_id: item[1],
+      type_id: typeId,
+      name:
+        item[3] !== null && item[3] !== undefined
+          ? item[3]
+          : typeNames?.get(typeId) || `Type #${typeId}`,
+      is_structure: Boolean(flags & 64),
+      health: v[0],
+      health_max: v[1],
+      build_progress: item[5] ?? null,
+      loaded: Boolean(flags & 128),
+    };
+  }
+
+  function filterRoster(frame, sessionId, query, typeNames = null) {
     const normalize = (s) => s.toLowerCase().replace(/[\s_-]+/g, '');
     const rawSearch = normalize(query.get('search') || '');
     const exactTag = /^#[0-9]+$/.test(rawSearch) ? rawSearch.slice(1) : null;
     const playerFilter = query.get('player');
     const typeFilter = query.get('type');
-    const units = (frame?.details || []).filter(
-      (u) =>
+    const rawItems = frame?.detailsByTag
+      ? [...frame.detailsByTag.values()]
+      : frame?.details || [];
+    const units = [];
+    for (const item of rawItems) {
+      const u = rosterRow(item, typeNames);
+      if (
         (!playerFilter || String(u.player_id) === playerFilter) &&
         (!typeFilter || String(u.type_id) === typeFilter) &&
         (exactTag !== null
           ? u.tag === exactTag
           : !rawSearch ||
             normalize(u.name).includes(rawSearch) ||
-            u.tag.includes(rawSearch)),
-    );
+            u.tag.includes(rawSearch))
+      ) {
+        units.push(u);
+      }
+    }
     units.sort(
       (a, b) =>
         a.player_id - b.player_id ||
@@ -200,6 +358,7 @@
       this.timelineId = null;
       this.manifest = null;
       this.bootstrap = null;
+      this.typeNames = new Map();
       this.replayMeta = null;
       this.chunks = new Map();
       this.loading = new Map();
@@ -240,6 +399,9 @@
         throw new Error(await bootRes.text());
       }
       this.bootstrap = await bootRes.json();
+      this.typeNames = new Map(
+        (this.bootstrap?.terrain?.types || []).map((t) => [t[0], t[1]]),
+      );
       const rep = this.bootstrap.replay;
       this.replayMeta = rep
         ? {
@@ -431,8 +593,15 @@
     }
 
     buildState(frame) {
-      const unit = this.selectedTag
+      const rawUnit = this.selectedTag
         ? frame.detailsByTag.get(this.selectedTag) || null
+        : null;
+      const unit = rawUnit
+        ? expandDetail(
+            rawUnit,
+            frame.unitsByTag?.get(this.selectedTag) || null,
+            this.typeNames,
+          )
         : null;
       const inspection = {
         selected_tag: this.selectedTag,
@@ -737,10 +906,15 @@
     roster(query) {
       const chunk = this.chunks.get(this.currentChunkIndex);
       const frame = chunk?.frames[this.currentFrameIndex] || null;
-      return filterRoster(frame, this.timelineId, query);
+      return filterRoster(frame, this.timelineId, query, this.typeNames);
     }
   }
 
-  window.TimelineDecoder = { decodeChunk, evaluateReplay, filterRoster };
+  window.TimelineDecoder = {
+    decodeChunk,
+    expandDetail,
+    evaluateReplay,
+    filterRoster,
+  };
   window.TimelinePlayer = new TimelinePlayer();
 })();

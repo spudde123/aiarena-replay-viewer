@@ -93,42 +93,62 @@ class BakeJob:
             began = True
             self.state = "baking"
 
-            builder = ChunkBuilder()
+            type_names = {t[0]: t[1] for t in self.adapter.terrain.types}
+            builder = ChunkBuilder(type_names=type_names)
             chunk_index = 0
             frame_id = 0
-            while True:
-                if time.monotonic() - started >= self.timeout:
-                    raise TimeoutError("Replay baking exceeded its wall-clock limit")
-                sample, ended = await self.adapter.observe()
-                if sample is not None and sample.scene is not None:
-                    frame_id += 1
-                    builder.add(frame_id, sample)
-                if len(builder) and (
-                    ended
-                    or (
-                        builder.start_loop is not None
-                        and builder.end_loop is not None
-                        and builder.end_loop - builder.start_loop >= CHUNK_LOOPS
-                    )
-                ):
-                    chunk = builder.finish(chunk_index)
-                    chunk_index += 1
-                    await asyncio.to_thread(
-                        self.store.append_chunk, self.timeline_id, chunk
-                    )
-                if ended:
-                    break
-                await self.adapter.step(self.step)
-                # Yield cooperatively so HTTP chunk requests stay responsive.
-                await asyncio.sleep(0)
+            pending_write: asyncio.Task | None = None
+            try:
+                while True:
+                    if time.monotonic() - started >= self.timeout:
+                        raise TimeoutError(
+                            "Replay baking exceeded its wall-clock limit"
+                        )
+                    sample, ended = await self.adapter.observe()
+                    if sample is not None and sample.scene is not None:
+                        frame_id += 1
+                        builder.add(frame_id, sample)
+                    if len(builder) and (
+                        ended
+                        or (
+                            builder.start_loop is not None
+                            and builder.end_loop is not None
+                            and builder.end_loop - builder.start_loop >= CHUNK_LOOPS
+                        )
+                    ):
+                        chunk = builder.finish(chunk_index)
+                        chunk_index += 1
+                        if pending_write is not None:
+                            await pending_write
+                        pending_write = asyncio.create_task(
+                            asyncio.to_thread(
+                                self.store.append_chunk, self.timeline_id, chunk
+                            )
+                        )
+                    if ended:
+                        break
+                    await self.adapter.step(self.step)
+                    # Yield cooperatively so HTTP chunk requests stay responsive.
+                    await asyncio.sleep(0)
 
-            if frame_id == 0:
-                raise RuntimeError("Replay ended without any tactical captures")
-            if len(builder):
-                chunk = builder.finish(chunk_index)
-                await asyncio.to_thread(
-                    self.store.append_chunk, self.timeline_id, chunk
-                )
+                if frame_id == 0:
+                    raise RuntimeError("Replay ended without any tactical captures")
+                if len(builder):
+                    chunk = builder.finish(chunk_index)
+                    if pending_write is not None:
+                        await pending_write
+                    pending_write = asyncio.create_task(
+                        asyncio.to_thread(
+                            self.store.append_chunk, self.timeline_id, chunk
+                        )
+                    )
+                if pending_write is not None:
+                    await pending_write
+                    pending_write = None
+            finally:
+                if pending_write is not None and not pending_write.done():
+                    with contextlib.suppress(Exception):
+                        await pending_write
             await asyncio.to_thread(self.store.finish_bake, self.timeline_id)
             succeeded = True
             self.state = "ready"

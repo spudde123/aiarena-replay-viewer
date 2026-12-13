@@ -127,7 +127,7 @@ def populate_demo_timeline(
     ling_prod = Product(105, "Zergling", is_structure=False)
     z = round(-16 + 32 * 128 / 255, 3)
 
-    builder = ChunkBuilder()
+    builder = ChunkBuilder(type_names={t[0]: t[1] for t in terrain.types})
     chunk_index = 0
     frame_id = 0
     loops = list(range(0, total_loops + 1, step))

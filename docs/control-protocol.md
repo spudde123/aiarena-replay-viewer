@@ -88,7 +88,8 @@ and is self-contained so seeking to any timestamp only fetches that chunk:
 
 - Frame `0` is a full keyframe: full `units` rows, `creep` (`u1-base64` 1-bit
   MSB-first packed mask when available), `activity` (production/inventory), and
-  full `details` (inspectable unit records).
+  full `details` (compact `compact-v1` positional arrays with unit positions
+  deduplicated against `units` rows so moving units do not churn detail deltas).
 - Frames `1..k` store compact exact diffs against the preceding frame in the
   chunk: `units_delta: {set, del}`, `details_delta: {set, del}`, `creep` only
   when changed, and `activity_unchanged: true` when unchanged.

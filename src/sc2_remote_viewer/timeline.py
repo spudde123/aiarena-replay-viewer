@@ -69,6 +69,288 @@ def _dir_size(path: Path) -> int:
     return total
 
 
+def _r3(value: float | None) -> float | None:
+    if value is None:
+        return None
+    r = round(value, 3)
+    return int(r) if r == int(r) else r
+
+
+def _tri_encode(value: bool | None) -> int:
+    return 0 if value is None else (2 if value else 1)
+
+
+def _tri_decode(bits: int) -> bool | None:
+    return None if bits == 0 else (bits == 2)
+
+
+def _trim_trailing(values: list) -> list:
+    while len(values) > 7 and values[-1] is None:
+        values.pop()
+    return values
+
+
+def _encode_order(order) -> list:
+    product = None
+    if order.product is not None:
+        p = order.product
+        product = [p.id, p.name, p.kind, p.is_structure]
+    tpos = None
+    if order.target_position is not None:
+        tp = order.target_position
+        tpos = (
+            [_r3(tp.x), _r3(tp.y)]
+            if tp.z is None
+            else [_r3(tp.x), _r3(tp.y), _r3(tp.z)]
+        )
+    row = [
+        order.ability_id,
+        order.name,
+        _r3(order.progress),
+        product,
+        str(order.target_tag) if order.target_tag else None,
+        order.target_name,
+        tpos,
+    ]
+    while len(row) > 2 and row[-1] is None:
+        row.pop()
+    return row
+
+
+def _decode_order(row) -> dict:
+    if isinstance(row, dict):
+        return row
+    n = len(row)
+    prod_raw = row[3] if n > 3 else None
+    product = (
+        {
+            "id": prod_raw[0],
+            "name": prod_raw[1],
+            "kind": prod_raw[2],
+            "is_structure": prod_raw[3],
+        }
+        if prod_raw is not None
+        else None
+    )
+    tpos_raw = row[6] if n > 6 else None
+    tpos = (
+        {
+            "x": tpos_raw[0],
+            "y": tpos_raw[1],
+            "z": tpos_raw[2] if len(tpos_raw) > 2 else None,
+        }
+        if tpos_raw is not None
+        else None
+    )
+    return {
+        "ability_id": row[0],
+        "name": row[1],
+        "progress": row[2] if n > 2 else None,
+        "product": product,
+        "target_tag": row[4] if n > 4 else None,
+        "target_name": row[5] if n > 5 else None,
+        "target_position": tpos,
+    }
+
+
+def encode_compact_detail(
+    unit, unit_row: tuple | list | None, type_names: dict[int, str] | None = None
+) -> tuple:
+    """Encode a Unit into a compact, position-deduplicated tuple for chunk storage."""
+    tag = str(unit.tag)
+    pid = unit.product.id
+    name = (
+        None
+        if type_names is not None and type_names.get(pid) == unit.product.name
+        else unit.product.name
+    )
+    v = unit.vitals
+    vitals = (
+        _r3(v.health),
+        _r3(v.health_max),
+        _r3(v.shield),
+        _r3(v.shield_max),
+        _r3(v.energy),
+        _r3(v.energy_max),
+    )
+    bp = _r3(unit.build_progress)
+    pos_val = None
+    pos_is_none = unit.position is None
+    if not pos_is_none:
+        px = _r3(unit.position.x)
+        py = _r3(unit.position.y)
+        pz = _r3(unit.position.z)
+        if unit_row is None or (
+            unit_row[3] != px or unit_row[4] != py or unit_row[5] != pz
+        ):
+            pos_val = (px, py) if pz is None else (px, py, pz)
+    loaded = unit.container_tag is not None
+    can_focus = unit.focus_position is not None
+    focus_transport = can_focus and loaded
+    flags = (
+        _tri_encode(unit.flying)
+        | (_tri_encode(unit.burrowed) << 2)
+        | (_tri_encode(unit.hallucination) << 4)
+        | (64 if unit.product.is_structure else 0)
+        | (128 if loaded else 0)
+        | (256 if can_focus else 0)
+        | (512 if focus_transport else 0)
+        | (1024 if pos_is_none else 0)
+    )
+    upg = unit.upgrades
+    upgrades = (
+        0 if upg == (0, 0, 0) else (None if upg == (None, None, None) else tuple(upg))
+    )
+    harv = unit.harvesters
+    harvesters = (
+        0 if harv == (0, 0) else (None if harv == (None, None) else tuple(harv))
+    )
+    cargo = None if unit.cargo == (None, None) else tuple(unit.cargo)
+    if unit.orders is None:
+        orders = None
+    elif not unit.orders:
+        orders = 0
+    else:
+        orders = tuple(tuple(_encode_order(o)) for o in unit.orders)
+    passengers = tuple(str(t) for t in unit.passengers) if unit.passengers else None
+    row = [
+        tag,
+        unit.player_id,
+        pid,
+        name,
+        vitals,
+        bp,
+        flags,
+        upgrades,
+        harvesters,
+        cargo,
+        orders,
+        unit.omitted_orders or None,
+        passengers,
+        unit.omitted_passengers or None,
+        str(unit.container_tag) if unit.container_tag else None,
+        pos_val,
+    ]
+    return tuple(_trim_trailing(row))
+
+
+def decode_compact_detail(
+    item,
+    unit_row: tuple | list | None = None,
+    type_names: dict[int, str] | None = None,
+) -> dict:
+    """Expand a compact detail array (or pass through a legacy dict) to Unit.public()."""
+    if isinstance(item, dict):
+        return item
+    n = len(item)
+    tag = item[0]
+    player_id = item[1]
+    type_id = item[2]
+    name = (
+        item[3]
+        if item[3] is not None
+        else (
+            type_names.get(type_id, f"Type #{type_id}")
+            if type_names
+            else f"Type #{type_id}"
+        )
+    )
+    v = item[4]
+    bp = item[5]
+    flags = item[6]
+    flying = _tri_decode(flags & 3)
+    burrowed = _tri_decode((flags >> 2) & 3)
+    hallucination = _tri_decode((flags >> 4) & 3)
+    is_structure = bool(flags & 64)
+    loaded = bool(flags & 128)
+    can_focus = bool(flags & 256)
+    focus_transport = bool(flags & 512)
+    pos_is_none = bool(flags & 1024)
+
+    upg_raw = item[7] if n > 7 else None
+    if upg_raw == 0:
+        upg = (0, 0, 0)
+    elif upg_raw is None:
+        upg = (None, None, None)
+    else:
+        upg = (upg_raw[0], upg_raw[1], upg_raw[2])
+
+    harv_raw = item[8] if n > 8 else None
+    if harv_raw == 0:
+        harv = (0, 0)
+    elif harv_raw is None:
+        harv = (None, None)
+    else:
+        harv = (harv_raw[0], harv_raw[1])
+
+    cargo_raw = item[9] if n > 9 else None
+    cargo = (None, None) if cargo_raw is None else (cargo_raw[0], cargo_raw[1])
+
+    orders_raw = item[10] if n > 10 else None
+    if orders_raw == 0:
+        orders = []
+    elif orders_raw is None:
+        orders = None
+    else:
+        orders = [_decode_order(o) for o in orders_raw]
+
+    omitted_orders = (item[11] if n > 11 else None) or 0
+    passengers_raw = item[12] if n > 12 else None
+    passengers = list(passengers_raw) if passengers_raw else []
+    omitted_passengers = (item[13] if n > 13 else None) or 0
+    container_tag = item[14] if n > 14 else None
+
+    pos_raw = item[15] if n > 15 else None
+    if pos_raw is not None:
+        position = {
+            "x": pos_raw[0],
+            "y": pos_raw[1],
+            "z": pos_raw[2] if len(pos_raw) > 2 else None,
+        }
+    elif pos_is_none or unit_row is None:
+        position = None
+    else:
+        position = {"x": unit_row[3], "y": unit_row[4], "z": unit_row[5]}
+
+    return {
+        "tag": tag,
+        "player_id": player_id,
+        "type_id": type_id,
+        "name": name,
+        "is_structure": is_structure,
+        "health": v[0],
+        "health_max": v[1],
+        "build_progress": bp,
+        "loaded": loaded,
+        "vitals": {
+            "health": v[0],
+            "health_max": v[1],
+            "shield": v[2],
+            "shield_max": v[3],
+            "energy": v[4],
+            "energy_max": v[5],
+        },
+        "position": position,
+        "upgrades": {"attack": upg[0], "armor": upg[1], "shield": upg[2]},
+        "assigned_harvesters": harv[0],
+        "ideal_harvesters": harv[1],
+        "cargo_taken": cargo[0],
+        "cargo_max": cargo[1],
+        "flying": flying,
+        "burrowed": burrowed,
+        "hallucination": hallucination,
+        "orders": orders,
+        "omitted_orders": omitted_orders,
+        "passengers": passengers,
+        "omitted_passengers": omitted_passengers,
+        "container_tag": container_tag,
+        "can_focus": can_focus,
+        "focus_source": ("transport" if focus_transport else "unit")
+        if can_focus
+        else None,
+    }
+
+
 class ChunkBuilder:
     """Encodes a ~15s sequence of captures into a self-contained chunk.
 
@@ -77,12 +359,13 @@ class ChunkBuilder:
     unchanged creep, and unchanged activity are not repeated.
     """
 
-    def __init__(self):
+    def __init__(self, type_names: dict[int, str] | None = None):
         self._frames: list[dict] = []
         self._prev_units: dict[str, tuple] | None = None
-        self._prev_details: dict[str, dict] | None = None
+        self._prev_details: dict[str, tuple] | None = None
         self._prev_creep = None
         self._prev_activity = None
+        self._type_names = type_names
         self.start_loop: int | None = None
         self.end_loop: int | None = None
 
@@ -107,8 +390,14 @@ class ChunkBuilder:
             else (None if details_available else "Unit inspection unavailable")
         )
         omitted_details = details_scene.omitted_units if details_scene else 0
+        type_names = self._type_names
         details_map = (
-            {str(u.tag): u.public() for u in details_scene.units}
+            {
+                str(u.tag): encode_compact_detail(
+                    u, units_map.get(str(u.tag)), type_names
+                )
+                for u in details_scene.units
+            }
             if details_available
             else {}
         )
@@ -167,6 +456,7 @@ class ChunkBuilder:
             raise ValueError("Cannot finish an empty chunk")
         chunk = {
             "version": TIMELINE_VERSION,
+            "details_format": "compact-v1",
             "index": index,
             "start_loop": self.start_loop,
             "end_loop": self.end_loop,
@@ -182,10 +472,16 @@ class ChunkBuilder:
         return chunk
 
 
-def decode_chunk_frames(chunk: dict) -> list[dict]:
+def _detail_tag(item) -> str:
+    return item["tag"] if isinstance(item, dict) else item[0]
+
+
+def decode_chunk_frames(
+    chunk: dict, *, type_names: dict[int, str] | None = None
+) -> list[dict]:
     """Expand a chunk's keyframe + deltas into full per-frame records."""
     units_map: dict[str, list] = {}
-    details_map: dict[str, dict] = {}
+    details_map: dict[str, object] = {}
     creep = None
     activity = None
     out = []
@@ -214,13 +510,13 @@ def decode_chunk_frames(chunk: dict) -> list[dict]:
             }
 
         if "details" in raw:
-            details_map = {d["tag"]: d for d in raw["details"]}
+            details_map = {_detail_tag(d): d for d in raw["details"]}
         else:
             delta = raw["details_delta"]
             for tag in delta["del"]:
                 details_map.pop(tag, None)
             for item in delta["set"]:
-                details_map[item["tag"]] = item
+                details_map[_detail_tag(item)] = item
 
         out.append(
             {
@@ -234,7 +530,10 @@ def decode_chunk_frames(chunk: dict) -> list[dict]:
                 "details_available": bool(raw.get("details_available", False)),
                 "details_error": raw.get("details_error"),
                 "omitted_details": raw.get("omitted_details", 0),
-                "details": list(details_map.values()),
+                "details": [
+                    decode_compact_detail(item, units_map.get(tag), type_names)
+                    for tag, item in details_map.items()
+                ],
             }
         )
     return out
@@ -616,8 +915,12 @@ class TimelineStore:
                 break
         if end_chunk_idx is None:
             raise ValueError("That capture is no longer available; try again")
+        bootstrap = self.read_bootstrap(timeline_id)
+        type_names = {
+            t[0]: t[1] for t in (bootstrap.get("terrain", {}).get("types") or ())
+        }
         end_chunk_frames = decode_chunk_frames(
-            self.read_chunk(timeline_id, end_chunk_idx)
+            self.read_chunk(timeline_id, end_chunk_idx), type_names=type_names
         )
         end_frame = next(
             (f for f in end_chunk_frames if f["frame_id"] == frame_id), None
@@ -636,7 +939,9 @@ class TimelineStore:
             frames = (
                 end_chunk_frames
                 if c["index"] == end_chunk_idx
-                else decode_chunk_frames(self.read_chunk(timeline_id, c["index"]))
+                else decode_chunk_frames(
+                    self.read_chunk(timeline_id, c["index"]), type_names=type_names
+                )
             )
             for f in frames:
                 if (
@@ -647,7 +952,6 @@ class TimelineStore:
         if not selected:
             raise ValueError("No tactical captures available")
 
-        bootstrap = self.read_bootstrap(timeline_id)
         replay_export = bootstrap.get("replay")
         replay_meta = meta.get("replay")
         packets = []

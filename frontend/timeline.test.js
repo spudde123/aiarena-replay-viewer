@@ -150,3 +150,74 @@ test('evaluateReplay computes economy, 15s recent deaths, and bounded chat at an
   const end = JSON.parse(JSON.stringify(evaluateReplay(replay, 400, 50, null)));
   assert.equal(end.chat.length, 2);
 });
+
+test('compact-v1 details expand with current unit position and filter roster cleanly', () => {
+  const { decodeChunk, expandDetail, filterRoster } = loadDecoder();
+  const typeNames = new Map([
+    [48, 'Marine'],
+    [105, 'Zergling'],
+  ]);
+  const chunk = {
+    version: 1,
+    details_format: 'compact-v1',
+    index: 0,
+    start_loop: 0,
+    end_loop: 8,
+    frames: [
+      {
+        frame_id: 1,
+        game_loop: 0,
+        omitted_units: 0,
+        creep_available: false,
+        creep: null,
+        activity: null,
+        details_available: true,
+        details_error: null,
+        omitted_details: 0,
+        units: [['10', 48, 1, 10, 20, 8, 0.5, 0, 1, 1, 0, null]],
+        details: [
+          ['10', 1, 48, null, [45, 45, 0, 0, 0, 0], 1, 256 | 1 | 4 | 16, 0, 0, null, 0],
+        ],
+      },
+      {
+        frame_id: 2,
+        game_loop: 8,
+        omitted_units: 0,
+        creep_available: false,
+        creep: null,
+        activity_unchanged: true,
+        details_available: true,
+        details_error: null,
+        omitted_details: 0,
+        units_delta: {
+          set: [['10', 48, 1, 14.5, 22, 8, 0.5, 0, 1, 1, 0, null]],
+          del: [],
+        },
+        details_delta: { set: [], del: [] },
+      },
+    ],
+  };
+
+  const decoded = decodeChunk(chunk);
+  const f1 = decoded.frames[1];
+  const expanded = JSON.parse(
+    JSON.stringify(
+      expandDetail(f1.detailsByTag.get('10'), f1.unitsByTag.get('10'), typeNames),
+    ),
+  );
+  assert.equal(expanded.name, 'Marine');
+  assert.deepEqual(expanded.position, { x: 14.5, y: 22, z: 8 });
+  assert.equal(expanded.flying, false);
+  assert.equal(expanded.burrowed, false);
+  assert.equal(expanded.hallucination, false);
+  assert.equal(expanded.can_focus, true);
+  assert.equal(expanded.focus_source, 'unit');
+  assert.deepEqual(expanded.orders, []);
+
+  const roster = JSON.parse(
+    JSON.stringify(filterRoster(f1, 'demo', new URLSearchParams('search=marine'), typeNames)),
+  );
+  assert.equal(roster.total, 1);
+  assert.equal(roster.items[0].name, 'Marine');
+  assert.equal(roster.items[0].tag, '10');
+});
