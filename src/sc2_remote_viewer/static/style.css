@@ -75,9 +75,18 @@
   font-size: 13px;
   font-weight: 600;
 }
-#replay-filter::placeholder {
+#replay-filter::placeholder,
+#library-filter::placeholder {
   color: var(--muted);
   opacity: 1;
+}
+#lobby-description a {
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+#lobby-description a:hover {
+  color: #abcfff;
 }
 .lobby-input {
   display: flex;
@@ -685,17 +694,32 @@ progress::-moz-progress-bar {
   border: 2px solid #0e1723;
 }
 .library-controls {
-  margin-bottom: 10px;
+  margin: 12px 0;
 }
 .library-controls input {
   width: 100%;
+  border: 1px solid #33445b;
+  border-radius: 7px;
+  background: #0b1420;
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: 13px;
+  transition: border-color 0.15s;
+}
+.library-controls input:hover {
+  border-color: #59789e;
+}
+.library-controls input:focus-visible {
+  border-color: var(--blue);
 }
 .library-pager {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-top: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
   font-size: 12px;
 }
 .cached-matches {

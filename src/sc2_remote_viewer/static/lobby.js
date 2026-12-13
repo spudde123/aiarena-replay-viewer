@@ -206,6 +206,9 @@
     $('match-form').hidden = local;
     $('local-picker').hidden = !local;
     if (local) {
+      if ($('lobby-badge')) {
+        $('lobby-badge').textContent = 'LOCAL';
+      }
       if ($('lobby-heading')) {
         $('lobby-heading').textContent = 'SC2 Replay Viewer';
       }

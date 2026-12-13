@@ -13,7 +13,7 @@
 <!-- public-sharing-url -->
 <title>AI Arena Replay Viewer</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
 <body>
-<header class="app-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">◈</span><span>SC2 <b>REPLAY</b></span></a><span class="badge">AI ARENA</span></header>
+<header class="app-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">◈</span><span>SC2 <b>REPLAY</b></span></a><span id="lobby-badge" class="badge">AI ARENA</span></header>
 <main class="shell lobby-shell">
   <div class="page-heading"><div><h1 id="lobby-heading">AI Arena Replay Viewer</h1><p id="lobby-description" class="muted">Watch StarCraft II bot matches from <a href="https://aiarena.net" target="_blank" rel="noopener noreferrer">aiarena.net</a> in your browser. Open a cached match below, or enter a match ID to process a new replay.</p></div></div>
   <section class="panel lobby-current" aria-labelledby="current-title"><h2 id="current-title">Checking status…</h2><p id="current-detail" class="muted" role="status"></p><progress id="bake-progress" max="1" value="0" hidden></progress><a id="join-match" class="lobby-join" href="/" hidden><span id="join-match-label">Watch while processing</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></section>
