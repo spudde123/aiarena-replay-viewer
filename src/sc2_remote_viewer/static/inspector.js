@@ -373,15 +373,15 @@
     $('#unit-next').disabled = page + 1 >= pages;
     controls();
   }
+  let lastRosterFrame = -1;
   async function refresh() {
-    if (!active() || pending || !state) {
+    if (!active() || !state) {
       return;
     }
-    const ownGeneration = generation;
-    const ownSession = state.session_id;
-    const controller = new AbortController();
-    pending = controller;
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    const provider = window.ClipPlayer || window.TimelinePlayer;
+    if (!provider?.roster) {
+      return;
+    }
     const query = new URLSearchParams({ page: String(page) });
     if ($('#unit-player').value) {
       query.set('player', $('#unit-player').value);
@@ -394,44 +394,25 @@
       query.set('search', search);
     }
     try {
-      const response = window.ClipPlayer
-        ? { ok: true, json: async () => window.ClipPlayer.roster(query) }
-        : await fetch(`/units?${query}`, {
-            cache: 'no-store',
-            signal: controller.signal,
-          });
-      if (!response.ok) {
-        throw new Error(await response.text());
-      }
-      const data = await response.json();
-      if (ownGeneration !== generation || data.session_id !== ownSession) {
+      const data = provider.roster(query);
+      if (!data) {
         return;
       }
+      lastRosterFrame = state.frame_id;
       renderRoster(data);
     } catch (error) {
-      if (ownGeneration === generation) {
-        $('#unit-roster-status').textContent =
-          `Could not refresh roster: ${String(error)}`;
-        // Old list entries are not selectable after a failed refresh.
-        $('#unit-roster').replaceChildren(
-          el('li', 'empty-state', 'Roster unavailable. Retry Refresh.'),
-        );
-        $('#unit-roster').dataset.keys = '';
-      }
-    } finally {
-      clearTimeout(timeout);
-      if (pending === controller) {
-        pending = null;
-      }
+      $('#unit-roster-status').textContent =
+        `Could not refresh roster: ${String(error)}`;
+      $('#unit-roster').replaceChildren(
+        el('li', 'empty-state', 'Roster unavailable. Retry Refresh.'),
+      );
+      $('#unit-roster').dataset.keys = '';
     }
   }
   function invalidate() {
     generation++;
-    if (pending) {
-      pending.abort();
-    }
-    pending = null;
     page = 0;
+    lastRosterFrame = -1;
     refresh();
   }
   function update(value, connected) {
@@ -461,41 +442,31 @@
       $('#unit-roster').replaceChildren();
       $('#unit-roster').dataset.keys = '';
       invalidate();
+    } else if (active() && value.frame_id !== lastRosterFrame) {
+      refresh();
     }
     detail();
   }
   $('#unit-player').onchange = invalidate;
   $('#unit-search').oninput = () => {
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(invalidate, 200);
+    searchTimer = setTimeout(invalidate, 150);
   };
   $('#unit-refresh').onclick = () => {
-    generation++;
-    if (pending) {
-      pending.abort();
-    }
-    pending = null;
+    lastRosterFrame = -1;
     refresh();
   };
   $('#unit-prev').onclick = () => {
     if (page > 0) {
       page--;
-      generation++;
-      if (pending) {
-        pending.abort();
-      }
-      pending = null;
+      lastRosterFrame = -1;
       refresh();
     }
   };
   $('#unit-next').onclick = () => {
     if (page + 1 < pages) {
       page++;
-      generation++;
-      if (pending) {
-        pending.abort();
-      }
-      pending = null;
+      lastRosterFrame = -1;
       refresh();
     }
   };
@@ -522,7 +493,6 @@
     document.dispatchEvent(new CustomEvent('viewer-tab', { detail: 'units' }));
   });
   document.addEventListener('viewer-tab-changed', refresh);
-  setInterval(refresh, 1000);
   window.UnitInspector = {
     update,
     disconnected: () => {

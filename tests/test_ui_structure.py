@@ -51,12 +51,10 @@ def test_unique_hooks_and_accessible_tabs():
                 assert selector[1:] in ids, (filename, selector)
     assert "innerHTML" not in (STATIC / "panels.js").read_text()
     assert "innerHTML" not in (STATIC / "inspector.js").read_text()
-    assert (
-        "progress",
-        {
-            "id": "replay-progress",
-            "max": "1",
-            "value": "0",
-            "aria-label": "Replay progress (read-only)",
-        },
-    ) in page.elements
+    assert "innerHTML" not in (STATIC / "timeline.js").read_text()
+    assert any(
+        tag == "input"
+        and attrs.get("id") == "timeline-scrubber"
+        and attrs.get("type") == "range"
+        for tag, attrs in page.elements
+    )

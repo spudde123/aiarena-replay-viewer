@@ -11,27 +11,19 @@ export function viewer() {
   const elements = new Map();
   const sent = [];
   const listeners = new Map();
-  const inputBlocks = [];
-  let requests = 0;
   const element = (selector) => {
     if (!elements.has(selector)) {
       elements.set(selector, {
         disabled: false,
         hidden: false,
-        open: false,
         dataset: {},
+        style: { setProperty() {} },
         value: '1',
         options: ['0.25', '0.5', '1', '2', '4', '8', '16'].map((value) => ({
           value,
         })),
         setAttribute() {},
-        showModal() {
-          this.open = true;
-        },
-        close() {
-          this.open = false;
-          this.onclose?.();
-        },
+        addEventListener() {},
         click() {
           this.onclick?.();
         },
@@ -44,44 +36,47 @@ export function viewer() {
       querySelector: element,
       querySelectorAll: () => [],
       addEventListener() {},
+      body: {
+        classList: {
+          toggle: () => true,
+        },
+      },
     },
     window: {
       addEventListener: (name, handler) => listeners.set(name, handler),
       TacticalView: {
         stop() {},
         fail() {},
-        setInputBlocked: (value) => inputBlocks.push(value),
+      },
+      TimelinePlayer: {
+        async start() {},
+        stop() {},
+        currentCapture: () => ({ timeline_id: 'demo', frame_id: 1 }),
+        command(type, values = {}) {
+          sent.push({ type, ...values });
+        },
       },
     },
-    WebSocket: { OPEN: 1 },
     location: {
       search: '',
-      pathname: '/',
+      pathname: '/watch/demo',
       protocol: 'http:',
       host: 'test',
       replace() {},
       assign() {},
     },
-    crypto: {
-      randomUUID: () => (requests++ ? `request_${requests}` : 'end-request'),
-    },
     sent,
     fetch: () => new Promise(() => {}),
     AbortSignal,
     URLSearchParams,
-    ReplayPanels: { time: () => '', render() {} },
-
+    ReplayPanels: { time: () => '', render() {}, layout() {} },
     setInterval() {},
     setTimeout() {},
     clearTimeout() {},
-    confirm() {
-      throw new Error('Native confirmation must not be used');
-    },
   });
   vm.runInContext(source, context);
   vm.runInContext(
-    `socket={readyState:1,send:value=>sent.push(JSON.parse(value))};
-    isController=true; lobbyMode=true; state={session_id:'match-one',state:'running',paused:false,speed:1};
+    `state={session_id:'demo',state:'running',paused:false,speed:1};
     enableControls();`,
     context,
   );
@@ -89,7 +84,6 @@ export function viewer() {
     element,
     sent,
     listeners,
-    inputBlocks,
     run: (script) => vm.runInContext(script, context),
   };
 }

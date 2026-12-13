@@ -1,19 +1,132 @@
 const $ = (s) => document.querySelector(s);
-const connect = $('#connect');
-const disconnect = $('#disconnect');
 const connection = $('#connection');
 const notice = $('#command-status');
-let socket = null;
-let generation = 0;
 let state = null;
-let isController = false;
-let lobbyMode = false;
-let endSession = null;
-let viewerToken = null;
 let savingClip = false;
-const clipPlayer = window.ClipPlayer;
+let scrubbing = false;
+const clipPlayer = window.ClipPlayer || null;
+const timelinePlayer = clipPlayer ? null : window.TimelinePlayer;
+
+function activePlayer() {
+  return clipPlayer || timelinePlayer;
+}
+
+function enableControls() {
+  const ready = Boolean(state);
+  const canClip = Boolean(
+    !clipPlayer && timelinePlayer?.currentCapture() && !savingClip,
+  );
+  $('#create-clip').disabled = !canClip;
+  $('#pause').disabled = !ready;
+  $('#pause').textContent = state?.paused ? 'Play' : 'Pause';
+  $('#step').disabled = !ready;
+  $('#step-back').disabled = !ready;
+  $('#skip-back').disabled = !ready;
+  $('#skip-forward').disabled = !ready;
+  $('#speed').disabled = !ready;
+  $('#timeline-scrubber').disabled = !ready;
+}
+
+function updateScrubber({ manifest, playheadLoop, buffering }) {
+  if (!manifest) {
+    return;
+  }
+  const total = Math.max(
+    manifest.duration_loops || 0,
+    manifest.buffered_loops || 0,
+    1,
+  );
+  const bufferedRatio = Math.max(
+    0,
+    Math.min(1, (manifest.buffered_loops || 0) / total),
+  );
+  const playedRatio = Math.max(0, Math.min(1, (playheadLoop || 0) / total));
+  const scrubber = $('#timeline-scrubber');
+  scrubber.max = String(total);
+  if (!scrubbing) {
+    scrubber.value = String(Math.round(playheadLoop || 0));
+  }
+  const track = $('#scrubber-track');
+  track.style.setProperty('--buffered', `${(bufferedRatio * 100).toFixed(2)}%`);
+  track.style.setProperty('--played', `${(playedRatio * 100).toFixed(2)}%`);
+  const pct = Math.round(bufferedRatio * 100);
+  if (manifest.status === 'ready') {
+    $('#buffer-status').textContent = 'Full match cached · drag to scrub';
+    connection.textContent = 'Ready';
+    $('#connection-dot').dataset.state = 'connected';
+  } else if (manifest.status === 'baking') {
+    $('#buffer-status').textContent = buffering
+      ? `Buffering… (${pct}% baked)`
+      : `Baking in background · ${pct}% ready`;
+    connection.textContent = `Buffering ${pct}%`;
+    $('#connection-dot').dataset.state = 'connected';
+  } else if (manifest.status === 'starting') {
+    $('#buffer-status').textContent = 'Starting SC2 and preparing match…';
+    connection.textContent = 'Starting…';
+  }
+}
+
+function showState(value) {
+  state = value;
+  $('#time').textContent = ReplayPanels.time(value.game_loop);
+  $('#playback-state').textContent =
+    value.state === 'ended'
+      ? 'Replay finished · press Play or drag scrubber'
+      : `${value.state} · ${value.speed}× playback`;
+  $('#session-badge').textContent = value.state.toUpperCase();
+  $('#session-badge').dataset.state = value.state;
+  $('#speed').value = String(value.speed);
+  ReplayPanels.render(value);
+  window.UnitInspector?.update(value, true);
+  if (value.error) {
+    notice.textContent = value.error;
+    notice.dataset.tone = 'error';
+  }
+  enableControls();
+}
+
+function command(type, values = {}) {
+  activePlayer()?.command(type, values);
+}
+
+document.addEventListener('scene-presented', (event) => {
+  showState(event.detail);
+});
+
+document.addEventListener('inspect-command', (event) => {
+  if (event.detail?.type === 'focus') {
+    window.TacticalView?.focus(event.detail.tag);
+    $('#stage').scrollIntoView({ block: 'nearest' });
+  } else if (event.detail?.type === 'select') {
+    command('select', { tag: event.detail.tag });
+  }
+});
+
+$('#pause').onclick = () => command('pause', { paused: !state?.paused });
+$('#step').onclick = () => command('step');
+$('#step-back').onclick = () => command('step_back');
+$('#skip-back').onclick = () => command('skip', { seconds: -10 });
+$('#skip-forward').onclick = () => command('skip', { seconds: 10 });
+$('#speed').onchange = (event) =>
+  command('speed', { speed: Number(event.target.value) });
+
+const scrubber = $('#timeline-scrubber');
+scrubber.addEventListener('pointerdown', () => {
+  scrubbing = true;
+});
+scrubber.addEventListener('pointerup', () => {
+  scrubbing = false;
+});
+scrubber.oninput = (event) => {
+  command('seek', { loop: Number(event.target.value) });
+};
+scrubber.onchange = () => {
+  scrubbing = false;
+};
+
 $('#create-clip').onclick = async () => {
-  if (!viewerToken || !state || !isController || savingClip) {
+  const capture = timelinePlayer?.currentCapture();
+  if (!capture || savingClip) {
     return;
   }
   savingClip = true;
@@ -25,8 +138,8 @@ $('#create-clip').onclick = async () => {
       headers: { 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(30000),
       body: JSON.stringify({
-        token: viewerToken,
-        frame_id: state.frame_id,
+        timeline_id: capture.timeline_id,
+        frame_id: capture.frame_id,
         seconds: Number($('#clip-seconds').value),
         camera: window.TacticalView.cameraView(),
       }),
@@ -48,6 +161,7 @@ $('#create-clip').onclick = async () => {
     enableControls();
   }
 };
+
 $('#copy-clip').onclick = async () => {
   try {
     await navigator.clipboard.writeText($('#clip-link').href);
@@ -56,295 +170,7 @@ $('#copy-clip').onclick = async () => {
     $('#clip-notice').textContent = 'Copy the Open clip link manually';
   }
 };
-function updateRole(value) {
-  isController = value.is_controller === true;
-  lobbyMode = value.lobby === true;
-  $('#viewer-role').textContent = isController
-    ? 'Controller · shared playback'
-    : 'Spectator · local camera and selection';
-}
-const pending = new Map();
-const speedRequests = new Map();
-let controlSpeed = null;
-function syncSpeed(fallback = state?.speed) {
-  $('#speed').value = String(
-    [...speedRequests.values()].at(-1) ?? controlSpeed ?? fallback,
-  );
-}
-function acknowledgeCommand(data) {
-  const kind = pending.get(data.id);
-  if (speedRequests.has(data.id)) {
-    if (data.status === 'applied') {
-      controlSpeed = speedRequests.get(data.id);
-    }
-    speedRequests.delete(data.id);
-  }
-  pending.delete(data.id);
-  syncSpeed();
-  enableControls();
-  notice.textContent =
-    data.status === 'error'
-      ? data.error
-      : kind === 'end'
-        ? 'Match ended. Returning to the lobby…'
-        : 'Controls synced';
-  notice.dataset.tone = data.status === 'error' ? 'error' : 'success';
-}
-document.addEventListener('scene-presented', (event) => {
-  if (socket || clipPlayer) {
-    showState(event.detail);
-  }
-});
-function enableControls() {
-  const ready =
-    Boolean(clipPlayer && state) ||
-    (socket?.readyState === WebSocket.OPEN &&
-      state &&
-      isController &&
-      !['error', 'ended', 'closed'].includes(state.state));
-  $('#create-clip').disabled =
-    !viewerToken || !isController || !state?.scene_available || savingClip;
-  $('#pause').disabled = !ready;
-  $('#pause').textContent = state?.paused ? 'Resume' : 'Pause';
-  $('#step').disabled = !ready || !state.paused;
-  $('#speed').disabled = !ready;
-  $('#end-match').hidden = !lobbyMode;
-  const ending = [...pending.values()].includes('end');
-  $('#end-match').disabled = !ready || !lobbyMode || ending;
-  $('#end-match').textContent = ending ? 'Ending…' : 'End match';
-  $('#end-match-confirm').disabled = $('#end-match').disabled;
-  if ($('#end-match').disabled && $('#end-match-dialog').open) {
-    $('#end-match-dialog').close();
-  }
-}
-function stop() {
-  generation++;
-  window.TacticalView?.stop();
-  if (socket) {
-    socket.close();
-  }
-  viewerToken = null;
-  socket = null;
-  state = null;
-  isController = false;
-  pending.clear();
-  speedRequests.clear();
-  controlSpeed = null;
-  $('#viewer-role').textContent = 'Not connected';
-  connect.disabled = false;
-  disconnect.disabled = true;
-  connection.textContent = 'Disconnected';
-  window.UnitInspector?.disconnected();
-  $('#connection-dot').dataset.state = 'disconnected';
-  $('#scene-empty').hidden = false;
-  $('#session-badge').textContent = 'DISCONNECTED';
-  $('#session-badge').dataset.state = 'disconnected';
-  enableControls();
-}
-function returnToLobby() {
-  stop(); // Invalidate callbacks before navigation, including an in-flight scene handshake.
-  location.replace('/?finished=1');
-}
-function showState(value) {
-  state = value; // Presented captures must not overwrite current control-stream permissions.
-  $('#time').textContent = ReplayPanels.time(value.game_loop);
-  $('#playback-state').textContent =
-    value.state === 'ended'
-      ? {
-          controller: 'Match ended by controller',
-          admin: 'Match ended by administrator',
-          duration_limit: 'Match ended · wall-clock limit reached',
-        }[value.end_reason] || 'Replay ended'
-      : `${value.state} · ${value.speed}× playback`;
-  $('#session-badge').textContent = value.state.toUpperCase();
-  $('#session-badge').dataset.state = value.state;
-  ReplayPanels.render(value);
-  window.UnitInspector?.update(
-    value,
-    Boolean(clipPlayer) ||
-      (socket?.readyState === WebSocket.OPEN &&
-        !['error', 'closed'].includes(value.state)),
-  );
-  syncSpeed(value.speed);
-  if (value.error) {
-    notice.textContent = value.error;
-    notice.dataset.tone = 'error';
-  }
-  if (!value.scene_available) {
-    notice.textContent = value.scene_error || 'Scene unavailable';
-    notice.dataset.tone = 'error';
-    window.TacticalView?.fail(notice.textContent);
-  }
-  enableControls();
-}
-function command(type, values = {}) {
-  if (clipPlayer) {
-    return clipPlayer.command(type, values);
-  }
-  if (socket?.readyState !== WebSocket.OPEN) {
-    return;
-  }
-  const id = crypto.randomUUID
-    ? crypto.randomUUID()
-    : `r_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-  pending.set(id, type);
-  if (type === 'speed') {
-    speedRequests.set(id, values.speed);
-    syncSpeed();
-  }
-  socket.send(JSON.stringify({ id, type, ...values }));
-  enableControls();
-}
-document.addEventListener('inspect-command', (event) => {
-  if (event.detail?.type === 'focus') {
-    window.TacticalView?.focus(event.detail.tag);
-    $('#stage').scrollIntoView({ block: 'nearest' });
-  } else if (event.detail?.type === 'select') {
-    command('select', { tag: event.detail.tag });
-  }
-});
-disconnect.onclick = () => {
-  stop();
-  if (lobbyMode) {
-    location.assign('/');
-  }
-};
-$('#pause').onclick = () => command('pause', { paused: !state.paused });
-$('#step').onclick = () => command('step');
-$('#end-match').onclick = () => {
-  enableControls();
-  if ($('#end-match').disabled) {
-    return;
-  }
-  endSession = state.session_id;
-  $('#end-match-dialog').showModal();
-  window.TacticalView?.setInputBlocked?.(true);
-};
-$('#end-match-cancel').onclick = () => $('#end-match-dialog').close();
-$('#end-match-dialog').onclose = () => {
-  const open = $('#end-match-dialog').open;
-  if (!open) {
-    endSession = null;
-  }
-  window.TacticalView?.setInputBlocked?.(open);
-};
-$('#end-match-confirm').onclick = () => {
-  enableControls();
-  if ($('#end-match').disabled || endSession !== state?.session_id) {
-    $('#end-match-dialog').close();
-    return;
-  }
-  $('#end-match-dialog').close();
-  command('end');
-  notice.textContent = 'Ending match for everyone…';
-  notice.dataset.tone = 'pending';
-};
-$('#speed').onchange = (event) =>
-  command('speed', { speed: Number(event.target.value) });
-connect.onclick = async () => {
-  stop();
-  notice.textContent = '';
-  const ownGeneration = generation;
-  const match = new URLSearchParams(location.search).get('match');
-  const ws = new WebSocket(
-    `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/control${match ? `?match=${encodeURIComponent(match)}` : ''}`,
-  );
-  socket = ws;
-  connect.disabled = true;
-  disconnect.disabled = false;
-  connection.textContent = 'Connecting…';
-  try {
-    const token = await new Promise((resolve, reject) => {
-      let settled = false;
-      const finish = (fn, arg) => {
-        if (!settled) {
-          settled = true;
-          clearTimeout(timeout);
-          fn(arg);
-        }
-      };
-      const timeout = setTimeout(
-        () => finish(reject, new Error('Controller handshake timed out')),
-        10000,
-      );
-      ws.onmessage = (event) => {
-        if (generation !== ownGeneration) {
-          return;
-        }
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'match_end') {
-            clearTimeout(timeout);
-            returnToLobby();
-            return;
-          } else if (data.type === 'hello') {
-            updateRole(data.state);
-            controlSpeed = data.state.speed;
-            showState(data.state);
-            finish(resolve, data.token);
-          } else if (data.type === 'state') {
-            controlSpeed = data.speed;
-            syncSpeed(data.speed);
-            updateRole(data);
-            enableControls();
-            if (
-              !window.TacticalView?.next ||
-              !data.scene_available ||
-              ['error', 'closed'].includes(data.state)
-            ) {
-              showState(data);
-            }
-          } else if (data.type === 'result') {
-            acknowledgeCommand(data);
-          }
-        } catch (error) {
-          if (!settled) {
-            finish(reject, error);
-          } else {
-            notice.textContent = String(error);
-            notice.dataset.tone = 'error';
-          }
-        }
-      };
-      ws.onerror = () => {
-        finish(
-          reject,
-          new Error(
-            'Viewer connection failed; return to the lobby and try again.',
-          ),
-        );
-      };
-      ws.onclose = (event) => {
-        if (event.code === 4001 && generation === ownGeneration) {
-          returnToLobby();
-          return;
-        }
-        finish(reject, new Error('Control connection closed'));
-        if (generation === ownGeneration) {
-          stop();
-          connection.textContent =
-            'Disconnected; reconnect to the current replay';
-        }
-      };
-    });
-    if (generation !== ownGeneration) {
-      return;
-    }
-    viewerToken = token;
-    await window.TacticalView.start(token);
-    if (generation !== ownGeneration) {
-      return;
-    }
-    connection.textContent = 'Connected';
-    $('#scene-empty').hidden = true;
-    $('#connection-dot').dataset.state = 'connected';
-  } catch (error) {
-    if (generation === ownGeneration) {
-      stop();
-      connection.textContent = String(error);
-    }
-  }
-};
+
 $('#theater').onclick = () => {
   const active = document.body.classList.toggle('theater');
   $('#theater').setAttribute('aria-pressed', String(active));
@@ -367,10 +193,8 @@ document.addEventListener('fullscreenchange', () => {
     : 'Fullscreen';
   window.ReplayPanels?.layout?.();
 });
+
 window.addEventListener('keydown', (event) => {
-  if ($('#end-match-dialog').open) {
-    return; // Let dialog Escape/keyboard behavior win.
-  }
   if (
     event.defaultPrevented ||
     event.isComposing ||
@@ -451,12 +275,19 @@ window.addEventListener('keydown', (event) => {
       ? $('#pause')
       : event.key === '.'
         ? $('#step')
-        : null;
+        : event.key === ','
+          ? $('#step-back')
+          : event.key === 'ArrowLeft'
+            ? $('#skip-back')
+            : event.key === 'ArrowRight'
+              ? $('#skip-forward')
+              : null;
   if (button && !button.disabled) {
     event.preventDefault();
     button.click();
   }
 });
+
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 function selectTab(tab, focus = false) {
   tabs.forEach((item) => {
@@ -500,62 +331,75 @@ tabs.forEach((tab, index) => {
     }
   };
 });
-let previewPending = false;
-async function preview() {
-  if (clipPlayer || socket || previewPending) {
-    return;
-  }
-  previewPending = true;
-  const ownGeneration = generation;
-  try {
-    const response = await fetch('/status', {
-      signal: AbortSignal.timeout(5000),
-    });
-    if (response.ok) {
-      const data = await response.json();
-      if (!socket && ownGeneration === generation) {
-        showState(data);
-      }
-    }
-  } catch (_) {
-    /* Server startup/offline; connection button can retry. */
-  } finally {
-    previewPending = false;
-  }
-}
+
 async function enter() {
+  enableControls();
   if (clipPlayer) {
+    $('#scrubber-wrap').hidden = true;
     try {
       await clipPlayer.start();
     } catch (error) {
       notice.textContent = String(error);
+      notice.dataset.tone = 'error';
       window.TacticalView?.fail(String(error));
     }
     return;
   }
-  try {
-    const response = await fetch('/lobby/status', {
-      cache: 'no-store',
-      signal: AbortSignal.timeout(5000),
-    });
-    const info = await response.json();
-    if (info.enabled) {
-      lobbyMode = true;
-      const requested = new URLSearchParams(location.search).get('match');
-      if (!info.joinable || (requested && requested !== info.active)) {
+  const watchMatch = location.pathname.match(/^\/watch\/([A-Za-z0-9_-]{1,64})$/);
+  let timelineId = watchMatch ? watchMatch[1] : null;
+  if (!timelineId) {
+    try {
+      const response = await fetch('/lobby/status', {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(5000),
+      });
+      const info = await response.json();
+      if (info.enabled) {
         location.replace('/');
         return;
       }
-      connect.click();
-    } else if (location.pathname === '/watch') {
-      connect.click();
-    } else {
-      preview();
+      timelineId = info.timeline_id;
+    } catch (error) {
+      notice.textContent = String(error);
+      notice.dataset.tone = 'error';
+      return;
     }
-  } catch (_) {
-    preview();
+  }
+  if (!timelineId) {
+    notice.textContent = 'No replay timeline available.';
+    notice.dataset.tone = 'error';
+    return;
+  }
+  connection.textContent = 'Loading…';
+  $('#scene-empty-title').textContent = 'Loading replay…';
+  $('#scene-empty-detail').textContent =
+    'Preparing terrain and baked timeline chunks.';
+  try {
+    await timelinePlayer.start(timelineId, {
+      onUpdate: updateScrubber,
+      onError: (msg) => {
+        notice.textContent = msg;
+        notice.dataset.tone = 'error';
+      },
+    });
+    $('#scene-empty').hidden = true;
+    $('#connection-dot').dataset.state = 'connected';
+    notice.textContent = '';
+  } catch (error) {
+    const msg = String(error);
+    connection.textContent = 'Unavailable';
+    $('#connection-dot').dataset.state = 'disconnected';
+    notice.textContent = msg;
+    notice.dataset.tone = 'error';
+    $('#scene-empty').hidden = false;
+    $('#scene-empty-title').textContent = 'Replay unavailable';
+    $('#scene-empty-detail').textContent = msg;
+    window.TacticalView?.fail(msg);
   }
 }
+
 enter();
-setInterval(preview, 2000);
-window.addEventListener('pagehide', stop);
+window.addEventListener('pagehide', () => {
+  timelinePlayer?.stop();
+  window.TacticalView?.stop();
+});

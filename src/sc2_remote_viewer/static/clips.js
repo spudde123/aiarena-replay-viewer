@@ -133,20 +133,10 @@
   }
   window.ClipPlayer = {
     async start() {
-      $('connect').hidden = true;
-      $('disconnect').textContent = 'Lobby';
-      $('disconnect').disabled = false;
-      $('disconnect').onclick = () => location.assign('/');
-      $('viewer-role').textContent = 'Clip · independent playback';
-      $('step').textContent = 'Next capture';
+      $('viewer-role').textContent = 'Clip · offline playback';
       $('step').title = 'Advance to the next saved capture';
-      document.querySelector('.progress-caption span:last-child').textContent =
-        'Saved clip';
-      document.querySelector(
-        '.shortcuts dl > div:nth-child(2) dt',
-      ).textContent = 'Next capture';
       document.querySelector('footer').textContent =
-        'Saved clip · independent playback and camera.';
+        'Saved clip · independent offline playback and camera.';
       $('clip-tools').hidden = true;
       $('clip-playback').hidden = false;
       const response = await fetch(`/clips/${match[1]}/data`, {
@@ -241,6 +231,27 @@
         index = Math.min(index + 1, data.frames.length - 1);
         elapsed =
           (data.frames[index].game_loop - data.frames[0].game_loop) / 22.4;
+      }
+      if (type === 'step_back') {
+        paused = true;
+        index = Math.max(0, index - 1);
+        elapsed =
+          (data.frames[index].game_loop - data.frames[0].game_loop) / 22.4;
+      }
+      if (type === 'skip') {
+        elapsed = Math.max(
+          0,
+          Math.min(data.duration, elapsed + (values.seconds || 0)),
+        );
+        index = 0;
+        while (
+          index + 1 < data.frames.length &&
+          (data.frames[index + 1].game_loop - data.frames[0].game_loop) /
+            22.4 <=
+            elapsed
+        ) {
+          index++;
+        }
       }
       present();
     },

@@ -660,9 +660,6 @@
       : state.source === 'demo'
         ? 'Demo mode'
         : 'SC2 replay';
-    $('#replay-progress').value = replay?.duration_loops
-      ? Math.min(1, (state.game_loop || 0) / replay.duration_loops)
-      : 0;
     $('#panel-timing').textContent = panels
       ? `Latest capture · loop ${panels.game_loop.toLocaleString('en')}`
       : 'No tracker data in synthetic demo';

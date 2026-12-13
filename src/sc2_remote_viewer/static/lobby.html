@@ -1,25 +1,26 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark">
-<meta name="description" content="Watch StarCraft II replays together. Queue a match, join the shared replay, and explore every perspective.">
+<meta name="description" content="Watch StarCraft II replays in your browser with full timeline scrubbing, 3D tactical view, and cached match library.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SC2 Replay">
-<meta property="og:title" content="SC2 Replay · Shared lobby">
-<meta property="og:description" content="Watch StarCraft II replays together. Queue a match, join the shared replay, and explore every perspective.">
+<meta property="og:title" content="SC2 Replay · Match Library">
+<meta property="og:description" content="Watch StarCraft II replays in your browser with full timeline scrubbing, 3D tactical view, and cached match library.">
 <meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="SC2 Replay · Shared lobby">
-<meta name="twitter:description" content="Watch StarCraft II replays together. Queue a match, join the shared replay, and explore every perspective.">
+<meta name="twitter:title" content="SC2 Replay · Match Library">
+<meta name="twitter:description" content="Watch StarCraft II replays in your browser with full timeline scrubbing, 3D tactical view, and cached match library.">
 <meta name="theme-color" content="#101820">
 <!-- public-sharing-url -->
 <title>SC2 Replay · Lobby</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
 <body>
 <header class="app-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">◈</span><span>SC2 <b>REPLAY</b></span></a><span class="badge">LOBBY</span></header>
 <main class="shell lobby-shell">
-  <div class="page-heading"><div><h1>Replay Lobby</h1><p id="lobby-description" class="muted">Queue an AI Arena replay, or join the active match.</p></div></div>
-  <section class="panel lobby-current" aria-labelledby="current-title"><h2 id="current-title">Checking status…</h2><p id="current-detail" class="muted" role="status"></p><a id="join-match" class="lobby-join" href="/watch" hidden><span id="join-match-label">Join match</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></section>
+  <div class="page-heading"><div><h1>Replay Library &amp; Baker</h1><p id="lobby-description" class="muted">Watch any cached match immediately, or queue a new AI Arena replay to bake.</p></div></div>
+  <section class="panel lobby-current" aria-labelledby="current-title"><h2 id="current-title">Checking status…</h2><p id="current-detail" class="muted" role="status"></p><progress id="bake-progress" max="1" value="0" hidden></progress><a id="join-match" class="lobby-join" href="/" hidden><span id="join-match-label">Watch while baking</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></a></section>
+  <section class="panel lobby-card" aria-labelledby="library-title"><div class="panel-heading"><h2 id="library-title">Ready to watch</h2><span id="library-count" class="badge">0 cached</span></div><ul id="cached-matches" class="cached-matches" aria-label="Cached match timelines"></ul><p id="library-empty" class="muted">No baked replays cached yet. Queue a match below to bake it.</p></section>
   <div class="lobby-columns">
-    <section class="panel lobby-card" aria-labelledby="request-title"><h2 id="request-title">Request a match</h2><p id="request-description" class="muted">Enter an AI Arena match ID. Up to 5 matches can be queued.</p>
-      <form id="match-form" method="post" action="/lobby/queue"><label for="match-id">Match ID</label><div class="lobby-input"><input id="match-id" name="match_id" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="e.g. 5040313" required><button id="queue-submit" class="primary" type="submit">Add to queue</button></div></form>
+    <section class="panel lobby-card" aria-labelledby="request-title"><h2 id="request-title">Bake a match</h2><p id="request-description" class="muted">Enter an AI Arena match ID. Cached matches open immediately; new matches bake in the background.</p>
+      <form id="match-form" method="post" action="/lobby/queue"><label for="match-id">Match ID</label><div class="lobby-input"><input id="match-id" name="match_id" type="text" maxlength="512" autocomplete="off" spellcheck="false" placeholder="e.g. 5040313" required><button id="queue-submit" class="primary" type="submit">Bake / Open</button></div></form>
       <div id="local-picker" hidden>
         <label for="replay-filter">Search replays</label>
         <div class="lobby-input"><input id="replay-filter" type="search" maxlength="255" autocomplete="off" placeholder="Type part of a filename"><button id="replay-refresh" type="button" class="quiet">Refresh list</button></div>
@@ -27,10 +28,10 @@
         <p id="local-empty" class="muted" hidden></p>
       </div>
       <p id="queue-notice" class="notice" role="status" aria-live="polite"></p>
-      <p class="subtle">The first viewer controls playback (transfers if they leave). Camera and unit selection are local.</p>
+      <p class="subtle">Playback, speed, scrubbing, and camera are independent per viewer.</p>
     </section>
-    <section class="panel lobby-card" aria-labelledby="queue-title"><div class="panel-heading"><h2 id="queue-title">Waiting queue</h2><span id="queue-count" class="badge">0 / 5</span></div><ol id="match-queue" class="lobby-list"></ol><p id="queue-empty" class="muted">Queue is empty.</p></section>
+    <section class="panel lobby-card" aria-labelledby="queue-title"><div class="panel-heading"><h2 id="queue-title">Bake queue</h2><span id="queue-count" class="badge">0 / 5</span></div><ol id="match-queue" class="lobby-list"></ol><p id="queue-empty" class="muted">Queue is empty.</p></section>
   </div>
-  <section class="panel lobby-card" aria-labelledby="recent-title"><h2 id="recent-title">Recently completed</h2><ul id="recent-matches" class="lobby-list"></ul><p id="recent-empty" class="muted">No completed matches yet.</p></section>
+  <section class="panel lobby-card" aria-labelledby="recent-title"><h2 id="recent-title">Recent bake jobs</h2><ul id="recent-matches" class="lobby-list"></ul><p id="recent-empty" class="muted">No completed bake jobs yet.</p></section>
   <section id="your-clips" class="panel lobby-card" hidden aria-labelledby="your-clips-title"><h2 id="your-clips-title">Your clips</h2><p class="muted">Saved in this browser. Anyone with the link can view a clip; the server keeps the newest 50.</p><ul id="created-clips" class="lobby-list"></ul><button id="clips-prev">Previous</button> <span id="clips-page"></span> <button id="clips-next">Next</button></section>
 </main><script src="/clips.js"></script><script src="/lobby.js"></script></body></html>

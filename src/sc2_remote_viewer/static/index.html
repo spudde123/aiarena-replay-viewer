@@ -2,14 +2,14 @@
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="Watch StarCraft II AI Arena replays together in your browser, with independent cameras, 3D units, and replay analysis.">
+<meta name="description" content="Watch StarCraft II AI Arena replays in your browser, with full timeline scrubbing, 3D units, and replay analysis.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="SC2 Replay">
 <meta property="og:title" content="SC2 Replay · Remote viewer">
-<meta property="og:description" content="Watch StarCraft II AI Arena replays together in your browser, with independent cameras, 3D units, and replay analysis.">
+<meta property="og:description" content="Watch StarCraft II AI Arena replays in your browser, with full timeline scrubbing, 3D units, and replay analysis.">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="SC2 Replay · Remote viewer">
-<meta name="twitter:description" content="Watch StarCraft II AI Arena replays together in your browser, with independent cameras, 3D units, and replay analysis.">
+<meta name="twitter:description" content="Watch StarCraft II AI Arena replays in your browser, with full timeline scrubbing, 3D units, and replay analysis.">
 <meta name="theme-color" content="#101820">
 <!-- public-sharing-url -->
 <title>SC2 Replay · Remote viewer</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/style.css"></head>
@@ -18,12 +18,12 @@
 <header class="app-header">
   <a class="brand" href="/" aria-label="SC2 Replay home"><span class="brand-mark" aria-hidden="true">◈</span><span>SC2 <b>REPLAY</b></span></a>
   <nav aria-label="Main"><a href="/">Lobby</a><a href="#workspace" class="active">Watch</a><a href="#analysis">Analysis</a></nav>
-  <div class="connection-actions"><span class="connection-indicator"><i id="connection-dot" aria-hidden="true"></i><span id="connection" role="status">Disconnected</span></span>
-  <button id="connect" class="primary">Connect</button><button id="disconnect" class="quiet" disabled>Disconnect</button></div>
+  <div class="connection-actions"><span class="connection-indicator"><i id="connection-dot" aria-hidden="true"></i><span id="connection" role="status">Loading…</span></span>
+  <a class="quiet button-link" href="/">All replays</a></div>
 </header>
 <main class="shell" id="workspace">
-  <div class="page-heading"><div><h1 id="map-title">No replay loaded</h1><p id="replay-description" class="muted">Shared playback; independent camera and selection.</p></div>
-    <span id="session-badge" class="badge">NO CONNECTION</span></div>
+  <div class="page-heading"><div><h1 id="map-title">Loading replay…</h1><p id="replay-description" class="muted">Independent timeline scrubbing, camera, and unit inspection.</p></div>
+    <span id="session-badge" class="badge">LOADING</span></div>
 
       <section class="stage panel" id="stage" aria-label="Replay player">
         <div class="panel-heading"><div class="live-label"><span class="status-light"></span><span>3D View</span></div>
@@ -31,9 +31,9 @@
         <div class="scene-surface">
           <div class="viewport"><svg id="order-overlay" aria-hidden="true"><defs><marker id="target-arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 Z" fill="#ffdc76"/></marker></defs><g id="order-arrows"></g></svg>
             <canvas id="tactical-canvas" aria-label="Tactical 3D replay: drag to pan, scroll to zoom, click a player unit to inspect" tabindex="0"></canvas>
-            <div id="scene-hud" class="scene-hud"><div><span id="scene-status" role="status">Not connected.</span></div><label class="unit-size-control" for="unit-size">Unit size <input id="unit-size" type="range" min="1" max="3" step="0.1" value="2" title="Local visual size; buildings and resources stay fixed"><output id="unit-size-value" for="unit-size">2.0×</output></label><button id="scene-reset" class="quiet">Fit map</button><p id="scene-hover">Drag to pan · scroll to zoom · click a player unit to inspect</p></div>
+            <div id="scene-hud" class="scene-hud"><div><span id="scene-status" role="status">Loading…</span></div><label class="unit-size-control" for="unit-size">Unit size <input id="unit-size" type="range" min="1" max="3" step="0.1" value="2" title="Local visual size; buildings and resources stay fixed"><output id="unit-size-value" for="unit-size">2.0×</output></label><button id="scene-reset" class="quiet">Fit map</button><p id="scene-hover">Drag to pan · scroll to zoom · click a player unit to inspect</p></div>
             <section id="unit-popup" class="unit-inspector unit-popup" hidden aria-label="Selected unit"><div class="unit-inspector-heading"><div><p class="eyebrow">UNIT INSPECTOR</p><h3 id="unit-selected-title">No unit selected</h3></div><button id="unit-clear" class="text-button" disabled>Clear</button></div><div id="unit-detail" class="unit-detail"><p class="empty-state">Choose a unit from the roster, or open a type from Inventory.</p></div></section>
-            <div id="scene-empty" class="scene-empty"><span class="empty-orbit" aria-hidden="true">◈</span><h2>Not connected</h2><p>Click Connect to load the replay.</p></div>
+            <div id="scene-empty" class="scene-empty"><span class="empty-orbit" aria-hidden="true">◈</span><h2 id="scene-empty-title">Loading replay…</h2><p id="scene-empty-detail">Preparing terrain and baked timeline chunks.</p></div>
           </div>
           <aside id="match-dock" class="match-dock" aria-label="Insights" hidden>
             <div class="match-dock-heading"><span class="eyebrow">INSIGHTS</span><button id="dock-toggle" class="text-button" aria-keyshortcuts="h" title="Show/hide insights (H)" aria-expanded="true" aria-controls="match-dock-content">Hide</button></div>
@@ -48,20 +48,22 @@
           </aside>
           <div id="players" class="player-strip" aria-label="Player resources"><div class="empty-card">Player resources appear here when a replay is loaded.</div></div>
         </div>
-        <div class="playback-toolbar"><span id="viewer-role" class="subtle" role="status">Not connected</span><div class="transport"><button id="pause" class="primary" disabled>Pause</button><button id="step" title="Advance exactly one game loop while paused" disabled>Step 1 loop</button><button id="end-match" class="quiet" title="Controller only: end this match for everyone" hidden disabled>End match</button></div>
+        <div class="playback-toolbar"><span id="viewer-role" class="subtle" role="status">Independent playback</span><div class="transport"><button id="pause" class="primary" disabled>Pause</button><button id="skip-back" class="quiet" title="Rewind 10 game seconds (Left Arrow)" disabled>−10s</button><button id="step-back" class="quiet" title="Previous capture (,)" disabled>Prev</button><button id="step" class="quiet" title="Next capture (.)" disabled>Next</button><button id="skip-forward" class="quiet" title="Forward 10 game seconds (Right Arrow)" disabled>+10s</button></div>
           <div class="timecode"><strong id="time">00:00</strong><span class="muted">/ <span id="duration">—</span></span></div>
-          <label class="speed-label" for="speed">Speed <select id="speed" title="Controller shortcuts outside form controls: − slower, + or = faster" aria-keyshortcuts="- = Shift+=" disabled>
+          <label class="speed-label" for="speed">Speed <select id="speed" title="Shortcuts outside form controls: − slower, + or = faster" aria-keyshortcuts="- = Shift+=" disabled>
           <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option>
           </select></label>
         </div>
+        <div id="scrubber-wrap" class="progress-wrap">
+          <div id="scrubber-track" class="scrubber-track">
+            <div class="scrubber-buffered"></div>
+            <div class="scrubber-played"></div>
+            <input id="timeline-scrubber" type="range" min="0" max="1" step="any" value="0" aria-label="Replay timeline scrubber" disabled>
+          </div>
+          <div class="progress-caption"><span id="playback-state">Loading timeline…</span><span id="buffer-status">Preparing…</span></div>
+        </div>
         <div id="clip-tools" class="playback-toolbar"><label>Clip length <select id="clip-seconds"><option value="10">10 seconds</option><option value="15">15 seconds</option><option value="30" selected>30 seconds</option></select></label><button id="create-clip" disabled>Create clip</button><a id="clip-link" hidden target="_blank" rel="noopener">Open clip</a><button id="copy-clip" hidden>Copy link</button><span id="clip-notice" role="status"></span></div>
         <div id="clip-playback" class="playback-toolbar" hidden><label for="clip-position">Clip position</label><input id="clip-position" type="range" min="0" max="30" step="any" value="0"><span id="clip-timing"></span><label><input id="clip-loop" type="checkbox" checked> Loop</label></div>
-        <dialog id="end-match-dialog" class="end-match-dialog" aria-labelledby="end-match-title" aria-describedby="end-match-description">
-          <h2 id="end-match-title">End this match for everyone?</h2>
-          <p id="end-match-description">All viewers will return to the lobby. The next queued match will start automatically.</p>
-          <div class="end-match-actions"><button id="end-match-cancel" class="quiet" autofocus>Keep watching</button><button id="end-match-confirm" class="primary">End for everyone</button></div>
-        </dialog>
-        <div class="progress-wrap"><progress id="replay-progress" max="1" value="0" aria-label="Replay progress (read-only)"></progress><div class="progress-caption"><span id="playback-state">Awaiting connection</span><span>Cannot seek backward</span></div></div>
       </section>
       <p id="command-status" class="notice" role="status" aria-live="polite"></p>
       <div id="selection-status" class="selection-status" hidden><span id="selection-summary"></span><button id="selection-focus" class="text-button">Focus selected</button><button id="selection-clear" class="text-button">Clear selection</button></div>
@@ -79,9 +81,9 @@
         <div role="tabpanel" id="panel-production" aria-labelledby="tab-production" hidden><div id="production-content" class="panel-content"><p class="empty-state">Production data appears with an SC2 replay.</p></div></div>
         <div role="tabpanel" id="panel-inventory" aria-labelledby="tab-inventory" hidden><div class="inventory-toolbar"><p class="subtle">CURRENTLY OBSERVED TYPES</p><label for="inventory-filter">Show <select id="inventory-filter"><option value="all">All types</option><option value="units">Units</option><option value="structures">Structures</option><option value="unknown">Unclassified</option></select></label></div><div id="inventory-content" class="panel-content"><p class="empty-state">Unit and structure counts appear with an SC2 replay.</p></div></div>
         <div role="tabpanel" id="panel-units" aria-labelledby="tab-units" hidden>
-          <div class="unit-browser-toolbar"><label>Player <select id="unit-player"><option value="">All players</option></select></label><label class="unit-search-label">Find unit <input id="unit-search" type="search" maxlength="80" placeholder="Name or full tag" autocomplete="off"></label><button id="unit-refresh" class="quiet">Refresh</button></div>
+          <div class="unit-browser-toolbar"><label>Player <select id="unit-player"><option value="">All players</option></select></label><label class="unit-search-label">Find unit <input id="unit-search" type="search" maxlength="80" placeholder="Name or #tag" autocomplete="off"></label><button id="unit-refresh" class="quiet">Refresh</button></div>
           <div id="unit-type-scope" class="unit-type-scope" hidden><span id="unit-type-label"></span><button id="unit-type-clear" class="text-button">Show all types</button></div>
-          <div class="unit-inspection-layout"><section class="unit-browser" aria-label="Reported units"><p id="unit-roster-status" class="subtle">Open this tab to browse the latest captured units.</p><ul id="unit-roster" class="unit-roster" aria-label="Unit roster" tabindex="0"></ul><div class="unit-pagination"><button id="unit-prev" disabled>Previous</button><span id="unit-page" class="subtle">—</span><button id="unit-next" disabled>Next</button></div></section>
+          <div class="unit-inspection-layout"><section class="unit-browser" aria-label="Reported units"><p id="unit-roster-status" class="subtle">Open this tab to browse the units at this capture.</p><ul id="unit-roster" class="unit-roster" aria-label="Unit roster" tabindex="0"></ul><div class="unit-pagination"><button id="unit-prev" disabled>Previous</button><span id="unit-page" class="subtle">—</span><button id="unit-next" disabled>Next</button></div></section>
           </div>
           <p class="panel-footnote">Click a unit to inspect it. Units not currently visible are omitted.</p>
         </div>
@@ -91,7 +93,7 @@
     <aside class="sidebar">
 
       <section class="panel shortcuts"><div class="panel-heading"><h2>Controls</h2></div>
-        <dl><div><dt>Play / pause</dt><dd><kbd>Space</kbd></dd></div><div><dt>Single loop</dt><dd><kbd>.</kbd></dd></div><div><dt>Slower / faster</dt><dd><kbd>−</kbd> / <kbd>+</kbd> (<kbd>=</kbd>)</dd></div><div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div><div><dt>Theater mode</dt><dd><kbd>T</kbd></dd></div><div><dt>Show / hide insights</dt><dd><kbd>H</kbd></dd></div><div><dt>Pan camera</dt><dd>Drag view</dd></div><div><dt>Zoom</dt><dd>Scroll view</dd></div></dl>
+        <dl><div><dt>Play / pause</dt><dd><kbd>Space</kbd></dd></div><div><dt>Prev / next capture</dt><dd><kbd>,</kbd> / <kbd>.</kbd></dd></div><div><dt>Skip ±10s</dt><dd><kbd>←</kbd> / <kbd>→</kbd></dd></div><div><dt>Slower / faster</dt><dd><kbd>−</kbd> / <kbd>+</kbd> (<kbd>=</kbd>)</dd></div><div><dt>Fullscreen</dt><dd><kbd>F</kbd></dd></div><div><dt>Theater mode</dt><dd><kbd>T</kbd></dd></div><div><dt>Show / hide insights</dt><dd><kbd>H</kbd></dd></div><div><dt>Pan camera</dt><dd>Drag view</dd></div><div><dt>Zoom</dt><dd>Scroll view</dd></div></dl>
         <p class="muted">Yellow arrows show order targets. Amber pulses indicate unit attacks. Projectiles and spell effects are not shown.</p>
       </section>
       <section class="panel replay-info"><div class="panel-heading"><h2>Replay details</h2></div>
@@ -99,5 +101,5 @@
       </section>
     </aside>
   </div>
-  <footer><span>Disconnecting does not stop replay playback.</span></footer>
-</main><script src="/panels.js"></script><script src="/inspector.js"></script><script src="/tactical.bundle.js"></script><script src="/clips.js"></script><script src="/app.js"></script></body></html>
+  <footer><span>Playback, scrubbing, and camera are independent per viewer.</span></footer>
+</main><script src="/panels.js"></script><script src="/inspector.js"></script><script src="/tactical.bundle.js"></script><script src="/timeline.js"></script><script src="/clips.js"></script><script src="/app.js"></script></body></html>

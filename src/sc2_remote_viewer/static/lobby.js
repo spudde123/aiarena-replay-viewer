@@ -1,4 +1,4 @@
-/* Shared lobby. Secrets are submitted only in a same-origin JSON body, never URLs. */
+/* Match library and bake queue. Secrets are submitted only in same-origin JSON bodies, never URLs. */
 (() => {
   const $ = (id) => document.getElementById(id);
   const notice = $('queue-notice');
@@ -8,9 +8,10 @@
       element.textContent = text;
     }
   };
-  if (new URLSearchParams(location.search).has('finished')) {
-    notice.textContent = 'That replay has ended. Choose another below.';
-  }
+  const fmtTime = (loops) => {
+    const seconds = Math.floor(((loops || 0) * 5) / 112);
+    return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  };
   let busy = false;
   let submitting = false;
   let rescanning = false;
@@ -19,10 +20,65 @@
   let filesKey = '';
   let historyKey = '';
   let queueKey = '';
+  let libraryKey = '';
   let local = false;
   let names = new Map();
+  let cachedByMatch = new Map();
   const label = (id) =>
     local ? names.get(id) || 'Unavailable replay' : `Match #${id}`;
+
+  function renderLibrary(timelines) {
+    const items = timelines || [];
+    setText(
+      'library-count',
+      `${items.length} cached`,
+    );
+    const key = JSON.stringify(
+      items.map((t) => [
+        t.timeline_id,
+        t.status,
+        t.buffered_loops,
+        t.duration_loops,
+        t.size_bytes,
+      ]),
+    );
+    if (key === libraryKey) {
+      return;
+    }
+    libraryKey = key;
+    $('cached-matches').replaceChildren(
+      ...items.map((item) => {
+        const li = document.createElement('li');
+        li.className = 'cached-match-item';
+        const info = document.createElement('div');
+        info.className = 'cached-match-info';
+        const players = (item.participants || [])
+          .map((p) => `${p.name} (${p.race})`)
+          .join(' vs ');
+        const title = document.createElement('strong');
+        title.textContent = players || item.label || item.timeline_id;
+        const meta = document.createElement('span');
+        meta.className = 'muted';
+        const pct =
+          item.duration_loops > 0
+            ? Math.min(
+                100,
+                Math.round((item.buffered_loops / item.duration_loops) * 100),
+              )
+            : 0;
+        const sizeMb = (item.size_bytes / 1048576).toFixed(1);
+        meta.textContent = `${item.map_name || 'Unknown map'} · ${fmtTime(item.duration_loops)} · ${item.status === 'baking' ? `Baking ${pct}%` : `Ready · ${sizeMb} MB`}`;
+        info.append(title, meta);
+        const link = document.createElement('a');
+        link.className = 'primary button-link';
+        link.href = item.url;
+        link.textContent = item.status === 'baking' ? 'Watch live bake' : 'Watch';
+        li.append(info, link);
+        return li;
+      }),
+    );
+    $('library-empty').hidden = items.length > 0;
+  }
 
   function renderFiles() {
     if (!local || !latest) {
@@ -34,6 +90,7 @@
       latest.active,
       latest.queue,
       latest.phase,
+      [...cachedByMatch.entries()],
       submitting,
       rescanning,
       search,
@@ -49,14 +106,23 @@
       ...files.map((file) => {
         const item = document.createElement('li');
         const name = document.createElement('span');
-        const button = document.createElement('button');
         name.textContent = file.name;
+        const cached = cachedByMatch.get(file.id);
+        if (cached) {
+          const link = document.createElement('a');
+          link.className = 'primary button-link';
+          link.href = cached.url;
+          link.textContent = cached.status === 'baking' ? 'Baking…' : 'Watch';
+          item.append(name, link);
+          return item;
+        }
+        const button = document.createElement('button');
         button.type = 'button';
         button.className = 'quiet';
         const active = file.id === latest.active;
         const queued = latest.queue.includes(file.id);
-        button.textContent = active ? 'On screen' : queued ? 'Queued' : 'Queue';
-        button.setAttribute('aria-label', `Queue ${file.name}`);
+        button.textContent = active ? 'Baking' : queued ? 'Queued' : 'Bake';
+        button.setAttribute('aria-label', `Bake ${file.name}`);
         button.disabled =
           submitting ||
           rescanning ||
@@ -77,7 +143,7 @@
 
   function renderState(data) {
     if (!data.enabled) {
-      location.replace('/watch');
+      location.replace(data.timeline_id ? `/watch/${data.timeline_id}` : '/');
       return;
     }
     latest = data;
@@ -86,43 +152,61 @@
       ...Object.entries(data.replay_names || {}),
       ...(data.replays || []).map((file) => [file.id, file.name]),
     ]);
+    cachedByMatch = new Map(
+      (data.timelines || [])
+        .filter((t) => t.match_id)
+        .map((t) => [t.match_id, t]),
+    );
     $('match-form').hidden = local;
     $('local-picker').hidden = !local;
     if (local) {
       $('lobby-description').textContent =
-        'Choose a local replay, or join the replay already on screen.';
+        'Watch any cached local replay immediately, or bake a file from the folder below.';
       $('request-title').textContent = 'Local replays';
       $('request-description').textContent =
-        'Queue a file, then join above. Up to 5 can wait (sorted newest first).';
+        'Bake a file to add it to the cached library (sorted newest first).';
     }
     $('current-title').setAttribute('data-local', String(local));
     setText(
       'current-title',
-      data.active ? label(data.active) : 'No active match',
+      data.active ? `Baking ${label(data.active)}` : 'Baker idle',
     );
+    const progress = data.progress;
+    const pct =
+      progress && progress.duration_loops > 0
+        ? Math.min(
+            100,
+            Math.round((progress.buffered_loops / progress.duration_loops) * 100),
+          )
+        : 0;
     setText(
       'current-detail',
       data.phase === 'loading'
         ? local
           ? 'Opening the local replay and starting SC2…'
-          : 'Loading match and starting SC2…'
-        : data.phase === 'playing'
-          ? `${data.viewers} viewer${data.viewers === 1 ? '' : 's'}`
+          : 'Downloading replay and starting SC2…'
+        : data.phase === 'baking'
+          ? `Capturing chunks… ${pct}% (${fmtTime(progress?.buffered_loops)} / ${fmtTime(progress?.duration_loops)})`
           : data.phase === 'closing'
-            ? 'Closing the previous replay…'
+            ? 'Finalizing timeline and closing SC2…'
             : data.phase === 'error'
               ? 'Replay engine cleanup failed. An operator must restart the server.'
-              : 'Select or queue a replay below.',
+              : 'Pick a cached match below or queue a new replay to bake.',
     );
-    $('join-match').hidden = !data.joinable;
-    setText('join-match-label', local ? 'Watch replay' : 'Join match');
-    $('join-match').href = data.joinable
-      ? `/watch?match=${encodeURIComponent(data.active)}`
-      : '/watch';
+    const bar = $('bake-progress');
+    bar.hidden = data.phase !== 'baking';
+    if (!bar.hidden) {
+      bar.value = pct / 100;
+    }
+    $('join-match').hidden = !data.active_url;
+    setText('join-match-label', 'Watch while baking');
+    if (data.active_url) {
+      $('join-match').href = data.active_url;
+    }
+    renderLibrary(data.timelines);
     setText('queue-count', `${data.queue.length} / ${data.capacity}`);
     const queue = data.queue.map(label);
     const nextQueueKey = JSON.stringify(queue);
-    // Keep selection intact when polling returns the same displayed queue.
     if (nextQueueKey !== queueKey) {
       $('match-queue').replaceChildren(
         ...queue.map((text) => {
@@ -135,11 +219,10 @@
     }
     $('queue-empty').hidden = data.queue.length > 0;
     const history = data.history.map((entry) => ({
-      text: `${label(entry.match_id)} · ${entry.status === 'error' ? entry.error : entry.status === 'stopped' ? ({ admin: 'Ended by administrator', duration_limit: 'Wall-clock limit reached' }[entry.reason] || 'Ended by controller') : 'Replay finished'}`,
+      text: `${label(entry.match_id)} · ${entry.status === 'error' ? entry.error : entry.status === 'stopped' ? 'Bake cancelled by administrator' : 'Baked and cached'}`,
       className: entry.status === 'error' ? 'lobby-error' : '',
     }));
     const key = JSON.stringify(history);
-    // Preserve selectable text nodes across polls when the displayed history is unchanged.
     if (key !== historyKey) {
       $('recent-matches').replaceChildren(
         ...history.map((row) => {
@@ -202,12 +285,18 @@
         throw new Error((await response.text()).slice(0, 300));
       }
       const data = await response.json();
+      if (data.status === 'ready' && data.url) {
+        location.assign(data.url);
+        return;
+      }
       notice.textContent =
         data.status === 'cleared'
-          ? `Cleared ${data.count} waiting matches. The current match is unaffected.`
+          ? `Cleared ${data.count} waiting bakes.`
           : data.status === 'ending'
-            ? `Ending ${label(data.match_id)}. Waiting matches are unchanged.`
-            : `${label(data.match_id)} queued. Join above when it is ready.`;
+            ? `Cancelling bake for ${label(data.match_id)}.`
+            : data.status === 'baking'
+              ? `${label(data.match_id)} is already baking.`
+              : `${label(data.match_id)} queued to bake.`;
       notice.dataset.tone = 'success';
       $('match-id').value = '';
       await refresh();

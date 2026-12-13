@@ -613,6 +613,107 @@ progress::-moz-progress-bar {
 .progress-caption span:last-child {
   font-size: 8px;
 }
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  border-radius: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.scrubber-track {
+  position: relative;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  --buffered: 0%;
+  --played: 0%;
+}
+.scrubber-track::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 5px;
+  background: #25344a;
+  border-radius: 8px;
+}
+.scrubber-buffered {
+  position: absolute;
+  left: 0;
+  width: var(--buffered);
+  height: 5px;
+  background: #466185;
+  border-radius: 8px;
+  pointer-events: none;
+}
+.scrubber-played {
+  position: absolute;
+  left: 0;
+  width: var(--played);
+  height: 5px;
+  background: var(--blue);
+  border-radius: 8px;
+  pointer-events: none;
+}
+.scrubber-track input[type="range"] {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.scrubber-track input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--blue);
+  border: 2px solid #0e1723;
+  box-shadow: 0 0 0 1px #8bc0ff;
+}
+.scrubber-track input[type="range"]::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--blue);
+  border: 2px solid #0e1723;
+}
+.cached-matches {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 10px;
+}
+.cached-match-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #121d2d;
+  border: 1px solid var(--line);
+}
+.cached-match-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.cached-match-info strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cached-match-info span {
+  font-size: 11px;
+}
 .notice {
   min-height: 24px;
   padding: 4px 2px;
