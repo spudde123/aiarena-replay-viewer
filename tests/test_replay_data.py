@@ -180,3 +180,29 @@ def test_chat_no_future_bounded_history_and_safe_snapshot_pairing():
     assert snapshot["panels"]["frame_id"] == 42
     assert snapshot["panels"]["timing"] == "capture_boundary"
     assert replay_snapshot(None, capture, 42)["panels"] is None
+
+
+def test_participants_handle_explicit_null_color():
+    tracker = Tracker(setups=((1, 0, 0),))
+    details = {
+        "m_playerList": [{"m_name": b"Alice", "m_workingSetSlotId": 0, "m_color": None}]
+    }
+    players = participants_from_details(details, tracker)
+    assert len(players) == 1
+    assert players[0].color == "#72a9ff"
+
+
+def test_read_mpq_file_rejects_oversized_declared_block_before_decompress():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    import pytest
+
+    from sc2_remote_viewer.replay_data import _read_mpq_file
+
+    archive = Mock()
+    archive.get_hash_table_entry.return_value = SimpleNamespace(block_table_index=0)
+    archive.block_table = [SimpleNamespace(size=65 * 1024 * 1024)]
+    with pytest.raises(ValueError, match="exceeds local parsing limit"):
+        _read_mpq_file(archive, "replay.tracker.events", 64 * 1024 * 1024, "Tracker")
+    archive.read_file.assert_not_called()

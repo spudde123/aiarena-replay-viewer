@@ -49,10 +49,11 @@ async def test_missing_metadata_fails_before_launch(tmp_path, monkeypatch):
 
     replay = tmp_path / "missing-metadata.SC2Replay"
     replay.touch()
-    archive = Mock()
+    archive = Mock(spec=["read_file"])
     archive.read_file.return_value = None
     monkeypatch.setattr(
-        "sc2_remote_viewer.sc2_adapter.mpyq.MPQArchive", lambda _: archive
+        "sc2_remote_viewer.sc2_adapter.mpyq.MPQArchive",
+        lambda file, listfile=True: archive,
     )
     adapter = SC2Adapter(tmp_path, replay)
     with pytest.raises(ValueError, match=r"missing replay\.gamemetadata\.json"):
@@ -68,14 +69,93 @@ def test_replay_version_reads_build_and_data_version(tmp_path, monkeypatch):
     from unittest.mock import Mock
 
     version = "B89B5D6FA7CBF6452E721311BFBC6CB2"
-    archive = Mock()
+    replay = tmp_path / "valid.SC2Replay"
+    replay.write_bytes(b"mpq")
+    archive = Mock(spec=["read_file"])
     archive.read_file.return_value = json.dumps(
         {"BaseBuild": "Base75689", "DataVersion": version}
     ).encode()
-    monkeypatch.setattr(
-        "sc2_remote_viewer.sc2_adapter.mpyq.MPQArchive", lambda _: archive
+    seen = {}
+
+    def open_archive(file, listfile=True):
+        seen["file"] = file
+        seen["listfile"] = listfile
+        return archive
+
+    monkeypatch.setattr("sc2_remote_viewer.sc2_adapter.mpyq.MPQArchive", open_archive)
+    assert replay_version(replay) == ("Base75689", version)
+    assert seen["listfile"] is False
+    assert seen["file"].closed
+
+
+async def test_close_reaps_owned_process_even_when_transport_close_fails(tmp_path):
+    import sys
+
+    class FailingTransport:
+        async def close(self):
+            raise RuntimeError("transport close failed")
+
+    owned = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", "import time; time.sleep(60)"
     )
-    assert replay_version(tmp_path / "valid.SC2Replay") == ("Base75689", version)
+    adapter = SC2Adapter(tmp_path, tmp_path / "missing.SC2Replay")
+    adapter.ws = FailingTransport()
+    adapter.http = FailingTransport()
+    adapter.process = owned
+    adapter.temp = tempfile.TemporaryDirectory(prefix="sc2-remote-test-")
+    temp = Path(adapter.temp.name)
+    try:
+        with pytest.raises(RuntimeError, match="transport close failed"):
+            await adapter.close()
+        assert owned.returncode is not None
+        assert not temp.exists()
+    finally:
+        if owned.returncode is None:
+            owned.kill()
+        await owned.wait()
+
+
+async def test_observe_isolates_analysis_failures_in_single_dispatch(
+    tmp_path, monkeypatch
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from s2clientprotocol import sc2api_pb2 as pb
+
+    adapter = SC2Adapter(tmp_path, tmp_path / "missing.SC2Replay")
+    adapter.catalog = object()
+    adapter.terrain = object()
+    adapter.participant_ids = (1, 2)
+
+    obs = pb.ResponseObservation()
+    obs.observation.game_loop = 42
+    obs.observation.raw_data.SetInParent()
+    response = SimpleNamespace(observation=obs, status=pb.in_replay)
+
+    async def fake_request(**_):
+        return response
+
+    adapter.request = fake_request
+    monkeypatch.setattr(
+        "sc2_remote_viewer.sc2_adapter.capture_activity",
+        Mock(side_effect=RuntimeError("boom")),
+    )
+    monkeypatch.setattr(
+        "sc2_remote_viewer.sc2_adapter.capture_units",
+        Mock(return_value="ok-units"),
+    )
+    monkeypatch.setattr(
+        "sc2_remote_viewer.sc2_adapter.capture_observation_scene",
+        Mock(return_value="ok-scene"),
+    )
+    sample, ended = await adapter.observe()
+    assert not ended
+    assert sample.game_loop == 42
+    assert sample.activity is not None and not sample.activity.available
+    assert sample.units == "ok-units"
+    assert sample.scene == "ok-scene"
+    assert adapter.scene_error is None
 
 
 async def test_cleanup_targets_owned_process_only(tmp_path):

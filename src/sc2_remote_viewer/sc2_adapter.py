@@ -24,9 +24,27 @@ from .scene import capture_observation_scene, capture_terrain
 from .units import UnitScene, capture_units
 
 
+def _bounded_mpq_read(archive, name: str, limit: int) -> bytes | None:
+    if hasattr(archive, "get_hash_table_entry") and hasattr(archive, "block_table"):
+        hash_entry = archive.get_hash_table_entry(name)
+        if hash_entry is None:
+            return None
+        if 0 <= hash_entry.block_table_index < len(archive.block_table):
+            block = archive.block_table[hash_entry.block_table_index]
+            if block.size > limit:
+                raise ValueError(f"{name} exceeds size limit")
+    data = archive.read_file(name)
+    if data is not None and len(data) > limit:
+        raise ValueError(f"{name} exceeds size limit")
+    return data
+
+
 def replay_version(replay: Path) -> tuple[str, str]:
-    archive = mpyq.MPQArchive(str(replay))
-    metadata_bytes = archive.read_file("replay.gamemetadata.json")
+    with replay.open("rb") as file:
+        archive = mpyq.MPQArchive(file, listfile=False)
+        metadata_bytes = _bounded_mpq_read(
+            archive, "replay.gamemetadata.json", 1024 * 1024
+        )
     if metadata_bytes is None:
         raise ValueError("Replay is missing replay.gamemetadata.json metadata")
     metadata = json.loads(metadata_bytes)
@@ -264,6 +282,41 @@ class SC2Adapter:
             logging.getLogger(__name__).exception("Tactical terrain unavailable")
             self.scene_error = "Tactical terrain could not be decoded"
 
+    @staticmethod
+    def _analyze_observation(raw, catalog, participant_ids, terrain, activity_error):
+        activity = units = scene = None
+        activity_exc = units_exc = scene_exc = None
+        if catalog is None:
+            activity = Activity(
+                available=False, error=activity_error or "Game data unavailable"
+            )
+            units = UnitScene(
+                available=False,
+                error="Unit inspection requires game data and a raw observation",
+            )
+        else:
+            raw_units = raw.raw_data.units
+            try:
+                activity = capture_activity(raw_units, catalog, participant_ids)
+            except Exception as exc:
+                activity_exc = exc
+                activity = Activity(
+                    available=False, error="Could not analyze this unit observation"
+                )
+            try:
+                units = capture_units(raw_units, catalog, participant_ids)
+            except Exception as exc:
+                units_exc = exc
+                units = UnitScene(
+                    available=False, error="Could not capture unit inspection data"
+                )
+        if terrain:
+            try:
+                scene = capture_observation_scene(raw, catalog, terrain)
+            except Exception as exc:
+                scene_exc = exc
+        return activity, activity_exc, units, units_exc, scene, scene_exc
+
     async def observe(self):
         response = await self.request(observation=pb.RequestObservation())
         observation = response.observation
@@ -274,66 +327,46 @@ class SC2Adapter:
                 return None, True
             raise RuntimeError("SC2 returned no raw observation")
         sample = Sample(raw.game_loop, time.monotonic())
-        if self.catalog is None:
-            activity = Activity(
-                available=False, error=self.activity_error or "Game data unavailable"
-            )
-        elif not raw.HasField("raw_data"):
-            activity = Activity(
-                available=False, error="SC2 did not supply a raw unit observation"
-            )
-        else:
-            try:
-                activity = await asyncio.to_thread(
-                    capture_activity,
-                    raw.raw_data.units,
-                    self.catalog,
-                    self.participant_ids,
-                )
+        (
+            activity,
+            activity_exc,
+            units,
+            units_exc,
+            scene,
+            scene_exc,
+        ) = await asyncio.to_thread(
+            self._analyze_observation,
+            raw,
+            self.catalog,
+            self.participant_ids,
+            self.terrain,
+            self.activity_error,
+        )
+        if activity_exc is None:
+            if self.catalog is not None:
                 self._activity_error_logged = False
-            except Exception:
-                if not self._activity_error_logged:
-                    logging.getLogger(__name__).exception(
-                        "Unit observation analysis failed"
-                    )
-                self._activity_error_logged = True
-                activity = Activity(
-                    available=False, error="Could not analyze this unit observation"
-                )
-        if self.catalog is None or not raw.HasField("raw_data"):
-            units = UnitScene(
-                available=False,
-                error="Unit inspection requires game data and a raw observation",
-            )
         else:
-            try:
-                units = await asyncio.to_thread(
-                    capture_units,
-                    raw.raw_data.units,
-                    self.catalog,
-                    self.participant_ids,
+            if not self._activity_error_logged:
+                logging.getLogger(__name__).error(
+                    "Unit observation analysis failed", exc_info=activity_exc
                 )
+            self._activity_error_logged = True
+        if units_exc is None:
+            if self.catalog is not None:
                 self._inspection_error_logged = False
-            except Exception:
-                if not self._inspection_error_logged:
-                    logging.getLogger(__name__).exception(
-                        "Unit inspection capture failed"
-                    )
-                self._inspection_error_logged = True
-                units = UnitScene(
-                    available=False, error="Could not capture unit inspection data"
+        else:
+            if not self._inspection_error_logged:
+                logging.getLogger(__name__).error(
+                    "Unit inspection capture failed", exc_info=units_exc
                 )
-        scene = None
-        if self.terrain and raw.HasField("raw_data"):
-            try:
-                scene = await asyncio.to_thread(
-                    capture_observation_scene, raw, self.catalog, self.terrain
-                )
+            self._inspection_error_logged = True
+        if self.terrain:
+            if scene_exc is None:
                 self.scene_error = None
-            except Exception:
+            else:
                 if self.scene_error is None:
-                    logging.getLogger(__name__).exception(
-                        "Tactical scene capture failed"
+                    logging.getLogger(__name__).error(
+                        "Tactical scene capture failed", exc_info=scene_exc
                     )
                 self.scene_error = "Tactical scene capture unavailable"
         return replace(
@@ -349,20 +382,39 @@ class SC2Adapter:
     async def close(self):
         # Only resources created by this adapter. No quit-all, wineserver, or
         # python-sc2 process registry / signal-handler changes.
+        # Isolate every step so a transport error cannot skip process reaping.
+        error = None
         if self.ws:
-            await self.ws.close()
-        if self.http:
-            await self.http.close()
-        if self.process and self.process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                self.process.terminate()
             try:
-                await asyncio.wait_for(self.process.wait(), 5)
-            except asyncio.TimeoutError:
+                await self.ws.close()
+            except Exception as exc:
+                error = error or exc
+        if self.http:
+            try:
+                await self.http.close()
+            except Exception as exc:
+                error = error or exc
+        if self.process and self.process.returncode is None:
+            try:
                 with contextlib.suppress(ProcessLookupError):
-                    self.process.kill()
-                await self.process.wait()
+                    self.process.terminate()
+                try:
+                    await asyncio.wait_for(self.process.wait(), 5)
+                except asyncio.TimeoutError:
+                    with contextlib.suppress(ProcessLookupError):
+                        self.process.kill()
+                    await self.process.wait()
+            except Exception as exc:
+                error = error or exc
         if self.log:
-            self.log.close()
+            try:
+                self.log.close()
+            except Exception as exc:
+                error = error or exc
         if self.temp:
-            self.temp.cleanup()
+            try:
+                self.temp.cleanup()
+            except Exception as exc:
+                error = error or exc
+        if error is not None:
+            raise error

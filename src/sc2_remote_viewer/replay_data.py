@@ -2,9 +2,10 @@
 
 from bisect import bisect_right
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
+from types import MappingProxyType
 
 import mpyq
 from s2protocol import versions
@@ -173,10 +174,10 @@ def parse_tracker(events) -> Tracker:
     # Preserve stream order within each priority; apply lifecycle changes before
     # deaths at the same loop. Index AND recycle counter define unit identity.
     for loop, batch in groupby(events, key=lambda event: event["_gameloop"]):
-        for event in sorted(
-            batch, key=lambda e: priorities.get(e["_event"].split(".")[-1], 0)
-        ):
-            kind = event["_event"].split(".")[-1]
+        items = [(e["_event"].rsplit(".", 1)[-1], e) for e in batch]
+        if len(items) > 1:
+            items.sort(key=lambda pair: priorities.get(pair[0], 0))
+        for kind, event in items:
             if kind == "SPlayerSetupEvent":
                 setups.append(
                     (event["m_playerId"], event["m_slotId"], event.get("m_userId"))
@@ -238,7 +239,7 @@ def participants_from_details(details, tracker, authoritative=()):
         if entry is None:
             named = [p for p in entries if text(p.get("m_name")) == player.name]
             entry = named[0] if len(named) == 1 else {}
-        color = entry.get("m_color", {})
+        color = entry.get("m_color") or {}
         rgb = tuple(color.get("m_" + c) for c in "rgb")
         accent = (
             "#%02x%02x%02x" % rgb
@@ -265,6 +266,17 @@ class ReplayData:
     death_loops: tuple[int, ...] = ()
     chat_loops: tuple[int, ...] = ()
     error: str | None = None
+    _timelines: MappingProxyType = field(init=False, repr=False, compare=False)
+    _participant_ids: frozenset[int] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        timelines = (
+            {t.player_id: t for t in self.tracker.players} if self.tracker else {}
+        )
+        object.__setattr__(self, "_timelines", MappingProxyType(timelines))
+        object.__setattr__(
+            self, "_participant_ids", frozenset(p.id for p in self.participants)
+        )
 
     def metadata(self):
         return {
@@ -276,11 +288,9 @@ class ReplayData:
         }
 
     def at(self, loop):
-        timelines = (
-            {t.player_id: t for t in self.tracker.players} if self.tracker else {}
-        )
+        timelines = self._timelines
         players = []
-        ids = {p.id for p in self.participants}
+        ids = self._participant_ids
         for player in self.participants:
             timeline = timelines.get(player.id)
             sample = timeline.at(loop) if timeline else None
@@ -316,11 +326,30 @@ class ReplayData:
         }
 
 
+def _read_mpq_file(archive, name: str, limit: int, label: str) -> bytes | None:
+    if hasattr(archive, "get_hash_table_entry") and hasattr(archive, "block_table"):
+        hash_entry = archive.get_hash_table_entry(name)
+        if hash_entry is None:
+            return None
+        if 0 <= hash_entry.block_table_index < len(archive.block_table):
+            block = archive.block_table[hash_entry.block_table_index]
+            if block.size > limit:
+                raise ValueError(
+                    f"{label} exceeds local parsing limit ({limit // (1024 * 1024)} MiB)"
+                )
+    data = archive.read_file(name)
+    if data is not None and len(data) > limit:
+        raise ValueError(
+            f"{label} exceeds local parsing limit ({limit // (1024 * 1024)} MiB)"
+        )
+    return data
+
+
 def load_replay(path: Path, participants=()) -> ReplayData:
     if path.stat().st_size > 128 * 1024 * 1024:
         raise ValueError("Replay exceeds local parsing limit (128 MiB)")
     with path.open("rb") as file:
-        archive = mpyq.MPQArchive(file)
+        archive = mpyq.MPQArchive(file, listfile=False)
         header = versions.latest().decode_replay_header(
             archive.header["user_data_header"]["content"]
         )
@@ -328,13 +357,18 @@ def load_replay(path: Path, participants=()) -> ReplayData:
         protocol = versions.build(
             build
         )  # Never silently decode with the latest schema.
-        details = protocol.decode_replay_details(archive.read_file("replay.details"))
-        tracker_bytes = archive.read_file("replay.tracker.events")
+        details_bytes = _read_mpq_file(
+            archive, "replay.details", 16 * 1024 * 1024, "Details"
+        )
+        if details_bytes is None:
+            raise ValueError("Replay is missing replay.details")
+        details = protocol.decode_replay_details(details_bytes)
+        tracker_bytes = _read_mpq_file(
+            archive, "replay.tracker.events", 64 * 1024 * 1024, "Tracker"
+        )
         if tracker_bytes is None:
             tracker = None
         else:
-            if len(tracker_bytes) > 64 * 1024 * 1024:
-                raise ValueError("Tracker exceeds local parsing limit (64 MiB)")
             tracker = parse_tracker(
                 protocol.decode_replay_tracker_events(tracker_bytes)
             )
@@ -342,22 +376,26 @@ def load_replay(path: Path, participants=()) -> ReplayData:
             details, tracker or Tracker(), participants
         )
         chat = None
-        messages = archive.read_file("replay.message.events")
+        messages = _read_mpq_file(
+            archive, "replay.message.events", 16 * 1024 * 1024, "Message stream"
+        )
         if messages is not None and tracker is not None:
-            if len(messages) > 16 * 1024 * 1024:
-                raise ValueError("Message stream exceeds local parsing limit (16 MiB)")
             users = {user: pid for pid, _, user in tracker.setups if user is not None}
-            chat = tuple(
-                Chat(
-                    e["_gameloop"],
-                    users.get(e["_userid"]["m_userId"]),
-                    text(e["m_string"], 512),
-                    e["m_recipient"],
-                    len(text(e["m_string"], 513)) > 512,
+            chat_items = []
+            for e in protocol.decode_replay_message_events(messages):
+                if not e["_event"].endswith(".SChatMessage"):
+                    continue
+                body = text(e["m_string"], 513)
+                chat_items.append(
+                    Chat(
+                        e["_gameloop"],
+                        users.get(e["_userid"]["m_userId"]),
+                        body[:512],
+                        e["m_recipient"],
+                        len(body) > 512,
+                    )
                 )
-                for e in protocol.decode_replay_message_events(messages)
-                if e["_event"].endswith(".SChatMessage")
-            )
+            chat = tuple(chat_items)
         return ReplayData(
             path.name,
             text(details.get("m_title")),
