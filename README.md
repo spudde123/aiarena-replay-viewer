@@ -9,13 +9,13 @@ projectiles, or spell effects).
 
 ## Features
 
-- **Full-match scrubbing & independent playback:** Headless StarCraft II bakes
-  each replay into compact compressed chunks in seconds and then exits. Every
-  viewer gets their own timeline scrubber, play/pause, speed, camera, and unit
-  inspector.
-- **Persistent match library:** Baked timelines are stored in an LRU disk cache
-  (default 500 MB) so viewers can browse and watch previously baked matches
-  concurrently while SC2 bakes the next queued replay.
+- **Full-match scrubbing & independent playback:** Headless StarCraft II
+  processes each replay into compact compressed chunks in the background and
+  then exits. Every viewer gets their own timeline scrubber, play/pause, speed,
+  camera, and unit inspector.
+- **Persistent match library:** Processed timelines are stored in an LRU disk
+  cache (default 500 MB) so viewers can browse, filter, and watch cached matches
+  concurrently while SC2 processes the next queued replay.
 - **Match insights:** Economy, production queue, unit/building inventory,
   losses, chat, and per-unit vitals and orders synchronized to any scrubbed
   timestamp.
@@ -64,9 +64,9 @@ Serve a folder of replays with a lobby picker:
 uv run sc2-remote-viewer local /path/to/replays --sc2 /path/to/StarCraftII
 ```
 
-Open **http://127.0.0.1:8080**, bake a file (listed newest first), or open any
-previously cached match from **Ready to watch**. Use **Refresh list** to pick up
-new files without interrupting an active bake.
+Open **http://127.0.0.1:8080**, process a file (listed newest first), or open
+any previously cached match from **Ready to watch**. Use **Refresh list** to
+pick up new files without interrupting active processing.
 
 Or open a single replay directly:
 
@@ -75,9 +75,9 @@ uv run sc2-remote-viewer local /path/to/match.SC2Replay --sc2 /path/to/StarCraft
 ```
 
 Then open **http://127.0.0.1:8080** — playback starts as soon as the first chunk
-is baked while the rest buffers in the background. You can set `SC2PATH` instead
-of passing `--sc2`. Engine logs are written under `--data-dir/logs` (default
-`data/logs`).
+is ready while the rest processes in the background. You can set `SC2PATH`
+instead of passing `--sc2`. Engine logs are written under `--data-dir/logs`
+(default `data/logs`).
 
 ## AI Arena lobby
 
@@ -85,8 +85,8 @@ Copy `.env.example` to `.env` and fill in:
 
 - `AI_ARENA_TOKEN`: your AI Arena API token
 - `SECRET_WORD`: a nonnumeric secret word you can submit in the lobby's match ID
-  field to clear the waiting bake queue (optional `END_MATCH_SECRET_WORD`
-  cancels the currently baking match)
+  field to clear the processing queue (optional `END_MATCH_SECRET_WORD` cancels
+  the currently processing match)
 
 Then start the lobby:
 
@@ -94,10 +94,10 @@ Then start the lobby:
 uv run sc2-remote-viewer arena --sc2 /path/to/StarCraftII
 ```
 
-Open **http://127.0.0.1:8080**, enter a numeric AI Arena match ID to bake (or
-open immediately if already cached), or pick any match from **Ready to watch**.
-One SC2 bake runs at a time with up to five queued; viewers can watch any baked
-or currently-baking match concurrently.
+Open **http://127.0.0.1:8080**, enter a numeric aiarena.net match ID to process
+(or open immediately if already cached), or pick any match from **Ready to
+watch**. One SC2 engine runs at a time with up to five queued; viewers can watch
+any cached or currently processing match concurrently.
 
 ## Playback & controls
 
@@ -132,6 +132,6 @@ server process behind an HTTPS reverse proxy and pass
 ## Further reading
 
 - [Docker Compose quickstart](docs/docker.md): running with Docker on Linux, macOS, and Windows
-- [Control protocol](docs/control-protocol.md): HTTP routes, WebSockets, scene packets, and clip format
+- [Control protocol](docs/control-protocol.md): HTTP routes, chunked timeline format, scene rows, and clip format
 - [Renderer](docs/tactical-renderer.md): terrain, creep, interpolation, and display caveats
 - [Editable assets](assets/README.md): Blender workflow and art contract

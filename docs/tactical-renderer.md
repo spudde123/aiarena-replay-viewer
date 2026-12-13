@@ -48,16 +48,16 @@ knowledge. Demo surfaces are synthetic.
 
 ## Interpolation
 
-During forward VOD playback, unit positions interpolate smoothly at 60 fps
-between adjacent baked captures (`fraction` from `0` to `1`), only for
-compatible units (same tag, type, owner, and flags, within 64 loops and eight
-world units). Pauses, stepping, scrubbing, morphs, state changes, births/removals
-and teleports snap cleanly to the exact capture boundary. Stats, health, orders,
-creep grids and lifecycle facts always change only at capture boundaries.
+During forward playback of both full timelines and saved clips, unit positions
+interpolate smoothly at 60 fps between adjacent captures (`fraction` from `0` to
+`1`), only for compatible units (same tag, type, owner, and flags, within 64
+loops and eight world units). Pauses, stepping, scrubbing, morphs, state
+changes, births/removals and teleports snap cleanly to the exact capture
+boundary. Stats, health, orders, creep grids and lifecycle facts always change
+only at capture boundaries.
 
-Saved clips play captures without interpolation. Both the timeline player and
-clip player materialize creep masks per capture so scrubbing backwards always
-restores the exact earlier surface state.
+Both the timeline player and clip player materialize creep masks per capture so
+scrubbing backwards always restores the exact earlier surface state.
 
 ## Display caveats
 

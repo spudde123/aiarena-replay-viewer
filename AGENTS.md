@@ -33,8 +33,8 @@
   `.blend` source. Do not replace lowered/burrowed/pathable markers with solid art.
   `bpy` is available in Blender, not the project's Python venv. Validate the pack
   with the Node asset tests and inspect the result in Blender/browser.
-- See `docs/control-protocol.md` for routes, WebSocket messages and the scene
-  packet format, and `docs/tactical-renderer.md` for observer creep/surface-grid
+- See `docs/control-protocol.md` for HTTP routes, chunked timeline format and
+  scene rows, and `docs/tactical-renderer.md` for observer creep/surface-grid
   limitations and display caveats. Update them when the contract changes.
 
 ## Replay safety
