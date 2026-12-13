@@ -42,10 +42,12 @@ entries. All of it is in memory and resets on restart.
   before the API; downloads are capped at 64 MiB and validated before committing.
   Above the cache threshold (`--replay-cache-mb`, default 200), a new download
   prunes up to ten lowest-numbered IDs. This is not LRU or a hard quota.
-- **Local folder** mode adds `source:"local"` and the full catalog
-  `replays:[{"id":"…","name":"…"}]`: top-level `.SC2Replay` files, newest mtime
-  first. Requests use catalog IDs, never paths. Refresh rescans atomically without
-  touching playback or the queue; errors keep the old list.
+- **Local folder** mode adds `source:"local"`, the full catalog
+  `replays:[{"id":"…","name":"…"}]` (top-level `.SC2Replay` files, newest mtime
+  first), and `replay_names` (last-known names for removed files still referenced
+  in active/queue/history). Requests use catalog IDs, never paths. Refresh
+  rescans atomically without touching playback or the queue; errors keep the old
+  list.
 - **Admin words** (Arena only): submitting `SECRET_WORD` as the match ID clears
   the queue (`{"status":"cleared","count":N}`). The optional, distinct
   `END_MATCH_SECRET_WORD` ends the playing replay (`{"status":"ending",…}`); it
@@ -87,7 +89,8 @@ Send JSON with a unique `id` of 1–80 ASCII letters, digits, `_` or `-`:
 ```
 
 Extra fields and non-finite or boolean numbers are rejected. Speeds are
-`0.25,0.5,1,2,4,8,16` (1× is 22.4 game loops/s). Pause, speed, step and end are
+`0.25,0.5,1,2,4,8,16` (1× is 22.4 game loops/s; each tick advances at most 16
+game loops, so high speeds scale with `--fps`). Pause, speed, step and end are
 controller-only; step requires pause; end is lobby-only and stops the replay for
 everyone. Select is per-viewer metadata, not an SC2 action: tags are canonical
 uint64 decimal strings in the current detail set, and null clears. Camera and

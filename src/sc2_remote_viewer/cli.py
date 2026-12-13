@@ -3,6 +3,7 @@
 import argparse
 import logging
 import os
+import stat
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -98,6 +99,25 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+MAX_ENGINE_LOGS = 50
+
+
+def _prune_logs(log_dir: Path, keep: int = MAX_ENGINE_LOGS) -> None:
+    entries = []
+    for path in log_dir.glob("*.log"):
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            entries.append((info.st_mtime_ns, path.name, path))
+    if len(entries) <= keep:
+        return
+    entries.sort()
+    for _, _, old in entries[:-keep]:
+        old.unlink(missing_ok=True)
+
+
 def main(argv: Sequence[str] | None = None) -> None:
     load_dotenv(Path.cwd() / ".env")
     parser = build_parser()
@@ -105,19 +125,28 @@ def main(argv: Sequence[str] | None = None) -> None:
     if args.command is None:
         parser.print_help()
         return
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be 1..65535")
     if not 1 <= args.max_viewers <= 1000:
         parser.error("--max-viewers must be 1..1000")
     if args.public_origin:
         from urllib.parse import urlsplit
 
         origin = urlsplit(args.public_origin)
+        try:
+            origin_port = origin.port
+        except ValueError:
+            origin_port = -1
         if (
             origin.scheme not in {"http", "https"}
-            or not origin.netloc
+            or not origin.hostname
+            or "@" in origin.netloc
             or origin.path
             or origin.query
             or origin.fragment
-            or origin.username
+            or origin.username is not None
+            or origin.password is not None
+            or (origin_port is not None and not 1 <= origin_port <= 65535)
         ):
             parser.error(
                 "--public-origin must be an origin, e.g. https://replays.example.com"
@@ -158,10 +187,14 @@ def main(argv: Sequence[str] | None = None) -> None:
             parser.error(f"Cannot open local replay path: {exc}")
 
     logging.basicConfig(level=logging.INFO)
-    from loguru import logger
-
-    logger.remove()
-    logger.add(lambda message: print(message, end=""), level="WARNING")
+    if args.command != "demo":
+        try:
+            from loguru import logger
+        except ImportError:
+            pass
+        else:
+            logger.remove()
+            logger.add(lambda message: print(message, end=""), level="WARNING")
     lobby = None
     session = None
     clip_dir = None
@@ -170,9 +203,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     else:
         directory = args.data_dir.expanduser().resolve()
         clip_dir = directory / "clips"
-        (directory / "logs").mkdir(parents=True, exist_ok=True)
+        log_dir = directory / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
 
         def factory(path: Path, replay_id: str) -> Session:
+            _prune_logs(log_dir)
             return Session(
                 fps=args.fps,
                 pause_timeout=args.pause_timeout_seconds,
@@ -182,7 +217,7 @@ def main(argv: Sequence[str] | None = None) -> None:
                     path,
                     player=args.player,
                     map_path=args.map_path,
-                    engine_log=directory / "logs" / f"{replay_id}.log",
+                    engine_log=log_dir / f"{replay_id}.log",
                 ),
             )
 

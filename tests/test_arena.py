@@ -20,6 +20,10 @@ from sc2_remote_viewer.arena import ArenaClient, replay_url
         "https://aiarena.net.evil.example/replay",
         "https://aiarena.net:444/replay",
         "https://name:pass@aiarena.net/replay",
+        "https://@aiarena.net/replay",
+        "https://:pass@aiarena.net/replay",
+        "https://aiarena.net:badport/replay",
+        "https://.s3.eu-central-1.amazonaws.com/replay",
         "https://169.254.169.254/latest/meta-data",
         "https://s3.eu-central-1.amazonaws.com.evil.example/replay",
     ],
@@ -259,3 +263,39 @@ async def test_cache_path_traversal_and_symlink_rejected(tmp_path):
         assert target.read_bytes() == b"do not remove"
     finally:
         await client.close()
+
+
+async def test_redirect_without_location_fails_fast(tmp_path, monkeypatch):
+    monkeypatch.setattr(arena, "replay_url", lambda value: value)
+    hits = 0
+    app = web.Application()
+
+    async def graphql(_):
+        return web.json_response(
+            {
+                "data": {
+                    "node": {
+                        "databaseId": 42,
+                        "result": {"replayFile": str(server.make_url("/replay"))},
+                    }
+                }
+            }
+        )
+
+    async def replay(_):
+        nonlocal hits
+        hits += 1
+        return web.Response(status=302)
+
+    app.router.add_post("/", graphql)
+    app.router.add_get("/replay", replay)
+    async with TestServer(app) as server:
+        monkeypatch.setattr(arena, "GRAPHQL", str(server.make_url("/")))
+        client = ArenaClient(tmp_path, "token")
+        await client.start()
+        try:
+            with pytest.raises(ValueError, match="missing Location"):
+                await client.resolve("42")
+            assert hits == 1
+        finally:
+            await client.close()

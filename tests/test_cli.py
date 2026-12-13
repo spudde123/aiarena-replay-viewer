@@ -248,6 +248,7 @@ def test_missing_paths_and_mode_specific_options_are_rejected(launch, args):
 @pytest.mark.parametrize(
     "flag,values,error",
     [
+        ("--port", ["0", "65536", "-1"], "--port must be"),
         ("--max-viewers", ["0", "1001"], "--max-viewers must be"),
         ("--fps", ["0", "61"], "fps must be"),
         ("--player", ["-1", "17"], "player 0..16"),
@@ -260,7 +261,14 @@ def test_missing_paths_and_mode_specific_options_are_rejected(launch, args):
         ("--replay-cache-mb", ["0", "-1"], "--replay-cache-mb must be positive"),
         (
             "--public-origin",
-            ["https://watch.example/", "https://watch.example/path"],
+            [
+                "https://watch.example/",
+                "https://watch.example/path",
+                "https://@watch.example",
+                "https://:secret@watch.example",
+                "https://:8080",
+                "https://watch.example:99999",
+            ],
             "--public-origin must be an origin",
         ),
     ],
@@ -293,3 +301,17 @@ def test_arena_rejects_invalid_or_colliding_end_secret(
         cli.main(["arena", "--sc2", "/unused"])
     assert "END_MATCH_SECRET_WORD must be" in capsys.readouterr().err
     assert not launch.apps
+
+
+def test_prune_logs_retains_newest_regular_logs(tmp_path):
+    import os
+
+    for i in range(55):
+        log_file = tmp_path / f"match-{i}.log"
+        log_file.write_text("log")
+        os.utime(log_file, (1000 + i, 1000 + i))
+    cli._prune_logs(tmp_path, keep=50)
+    remaining = sorted(p.name for p in tmp_path.glob("*.log"))
+    assert len(remaining) == 50
+    assert "match-0.log" not in remaining
+    assert "match-54.log" in remaining

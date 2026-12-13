@@ -50,15 +50,18 @@ done
 [[ $UV == /* && -x $UV ]] || fail '--uv must be the absolute path to an executable uv.'
 [[ -d $SC2_SOURCE ]] || fail '--sc2 must point to an existing SC2 installation.'
 SC2_SOURCE=$(realpath -- "$SC2_SOURCE")
-[[ $ORIGIN =~ ^https://[a-zA-Z0-9.-]+(:[0-9]+)?$ ]] || fail 'Use an HTTPS origin without a path or trailing slash.'
+[[ $ORIGIN =~ ^https://[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*(:[0-9]{1,5})?$ ]] || fail 'Use an HTTPS origin without a path or trailing slash.'
+if [[ $ORIGIN =~ :([0-9]+)$ ]]; then
+    ((10#${BASH_REMATCH[1]} >= 1 && 10#${BASH_REMATCH[1]} <= 65535)) || fail 'Origin port must be 1–65535.'
+fi
 [[ $PORT =~ ^[0-9]{1,5}$ ]] && ((10#$PORT >= 1024 && 10#$PORT <= 65535)) || fail 'Port must be 1024–65535.'
-[[ $VIEWERS =~ ^[1-9][0-9]{0,4}$ ]] || fail 'Invalid viewer limit.'
+[[ $VIEWERS =~ ^[1-9][0-9]{0,3}$ ]] && ((10#$VIEWERS >= 1 && 10#$VIEWERS <= 1000)) || fail 'Viewer limit must be 1–1000.'
 if [[ -z $ENV_SOURCE && ! -f $SECRETS ]]; then
     ENV_SOURCE=$SOURCE/.env
 fi
 [[ -z $ENV_SOURCE || -f $ENV_SOURCE ]] || fail 'Secrets file not found; supply --env-file.'
 # Refuse redirects through pre-existing symlinks at deployment destinations.
-for path in "$APP" "$SC2" "$PYTHON" "$DATA" "$SECRETS" "$UNIT"; do
+for path in "$APP" "$SC2" "$PYTHON" "$DATA" "$SECRETS" "$UNIT" /var/cache/sc2-replay-deploy; do
     [[ ! -L $path ]] || fail "Destination is a symlink: $path"
 done
 [[ $SOURCE != "$APP" && $SOURCE != "$APP/"* ]] || fail 'Run from the original checkout, not /opt/sc2-replay-viewer.'
@@ -82,6 +85,7 @@ install -d -o sc2viewer -g "$(id -gn sc2viewer)" -m 700 "$DATA"
 # Do not copy credentials, caches, the local environment, or personal runtime data.
 rsync -a --delete --safe-links --chown=root:root \
     --exclude='.git/' --exclude='.env*' --exclude='.venv/' --exclude='data/' \
+    --exclude='assets/' --exclude='frontend/' --exclude='tests/' \
     --exclude='node_modules/' --exclude='__pycache__/' --exclude='.pytest_cache/' \
     --exclude='.ruff_cache/' --exclude='*.log' "$SOURCE/" "$APP/"
 if [[ $SC2_SOURCE != "$SC2" ]]; then
@@ -112,7 +116,9 @@ chmod -R u+rwX,go+rX,go-w "$APP" "$PYTHON"
 runuser -u sc2viewer -- "$APP/.venv/bin/python" -c 'import sc2_remote_viewer; import sc2'
 
 # Paths are fixed and numeric/origin arguments validated before interpolation.
-cat > "$UNIT" <<EOF
+UNIT_TMP=$(mktemp "${UNIT}.XXXXXX.service")
+trap 'rm -f "$UNIT_TMP"' EXIT
+cat > "$UNIT_TMP" <<EOF
 [Unit]
 Description=SC2 Replay Viewer
 Wants=network-online.target
@@ -142,8 +148,10 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 EOF
-chmod 644 "$UNIT"
-systemd-analyze verify "$UNIT"
+chmod 644 "$UNIT_TMP"
+systemd-analyze verify "$UNIT_TMP"
+mv -f "$UNIT_TMP" "$UNIT"
+trap - EXIT
 systemctl daemon-reload
 if $START; then
     systemctl enable --now sc2-replay-viewer.service

@@ -3,6 +3,7 @@ FROM python:3.11-slim-bookworm AS build
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
+RUN uv sync --locked --no-dev --no-editable --no-cache --no-python-downloads --no-install-project
 COPY src/ src/
 RUN uv sync --locked --no-dev --no-editable --no-cache --no-python-downloads
 
@@ -12,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --create-home viewer \
     && install -d -o viewer -g viewer /data
-WORKDIR /app
+WORKDIR /data
 COPY --from=build /app/.venv /app/.venv
 ENV HOME=/home/viewer \
     PYTHONUNBUFFERED=1 \

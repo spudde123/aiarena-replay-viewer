@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import os
 from pathlib import Path
 from stat import S_ISREG
 
@@ -23,15 +24,18 @@ class LocalReplays:
             raise ValueError("Configured replay folder is unavailable")
         files = {}
         entries = []
-        for path in self.directory.iterdir():
-            if path.suffix.lower() != ".sc2replay":
-                continue
-            try:
-                info = path.lstat()
-            except FileNotFoundError:
-                continue  # A file may disappear during a scan.
-            if S_ISREG(info.st_mode):
-                entries.append((-info.st_mtime_ns, path.name.casefold(), path.name))
+        with os.scandir(self.directory) as listing:
+            for entry in listing:
+                if not entry.name.lower().endswith(".sc2replay"):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue  # A file may disappear during a scan.
+                if S_ISREG(info.st_mode):
+                    entries.append(
+                        (-info.st_mtime_ns, entry.name.casefold(), entry.name)
+                    )
         for _, _, name in sorted(entries):
             key = hashlib.sha256(
                 name.encode("utf-8", errors="surrogateescape")
@@ -53,18 +57,20 @@ class LocalReplays:
     async def close(self):
         pass
 
-    async def resolve(self, value: object) -> Path:
-        key = self.validate_id(value)
-        path = self.directory / self.files[key]
+    def _check_available(self, path: Path) -> bool:
         try:
-            available = (
+            return (
                 not path.is_symlink()
                 and path.is_file()
                 and path.resolve(strict=True).parent == self.directory
             )
         except OSError:
-            available = False
-        if not available:
+            return False
+
+    async def resolve(self, value: object) -> Path:
+        key = self.validate_id(value)
+        path = self.directory / self.files[key]
+        if not await asyncio.to_thread(self._check_available, path):
             raise ValueError("Replay is no longer available; refresh the file list")
         return path
 

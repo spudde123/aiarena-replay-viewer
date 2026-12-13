@@ -29,14 +29,28 @@ QUERY = """query Replay($id: ID!) {
 def replay_url(value):
     """Never forward the API token or follow upstream URLs to arbitrary hosts."""
     url = urlsplit(value)
+    try:
+        port = url.port
+    except ValueError as exc:
+        raise ValueError(
+            "AI Arena returned an unsupported replay download host"
+        ) from exc
     host = url.hostname or ""
+    s3_suffix = ".s3.eu-central-1.amazonaws.com"
+    s3_bucket = host[: -len(s3_suffix)] if host.endswith(s3_suffix) else ""
     if (
         url.scheme != "https"
-        or url.username
-        or url.password
-        or url.port not in (None, 443)
+        or "@" in url.netloc
+        or url.username is not None
+        or url.password is not None
+        or port not in (None, 443)
         or not (
-            host == "aiarena.net" or host.endswith(".s3.eu-central-1.amazonaws.com")
+            host == "aiarena.net"
+            or (
+                bool(s3_bucket)
+                and not s3_bucket.startswith(".")
+                and not s3_bucket.endswith(".")
+            )
         )
     ):
         raise ValueError("AI Arena returned an unsupported replay download host")
@@ -88,7 +102,9 @@ class ArenaClient:
                 await asyncio.to_thread(replay_version, path)
                 return path  # Cache is authoritative; no API request needed.
             except Exception:
-                path.unlink()  # Invalid/partial cache must not poison future requests.
+                path.unlink(
+                    missing_ok=True
+                )  # Invalid/partial cache must not poison future requests.
         if not self.token:
             raise ValueError("AI Arena access is not configured on this server")
         try:
@@ -165,43 +181,67 @@ class ArenaClient:
             raise ValueError(
                 "Cannot clean replay cache; check server storage permissions"
             ) from exc
-        descriptor, filename = tempfile.mkstemp(prefix=".download-", dir=self.directory)
+        try:
+            descriptor, filename = await asyncio.to_thread(
+                tempfile.mkstemp, prefix=".download-", dir=self.directory
+            )
+        except OSError as exc:
+            raise ValueError(
+                "Cannot write replay cache; check server storage space and permissions"
+            ) from exc
         temp = Path(filename)
         try:
-            with os.fdopen(descriptor, "wb") as output:
-                for _ in range(5):
-                    replay_url(url)
-                    async with http.get(url, allow_redirects=False) as response:
-                        if response.status in {301, 302, 303, 307, 308}:
-                            url = urljoin(url, response.headers.get("Location", ""))
-                            continue
-                        if response.status != 200:
-                            raise ValueError(
-                                f"Replay download failed (HTTP {response.status})"
-                            )
-                        if (
-                            response.content_length
-                            and response.content_length > MAX_REPLAY
-                        ):
-                            raise ValueError("Replay exceeds the 64 MiB download limit")
-                        size = 0
-                        async for chunk in response.content.iter_chunked(64 * 1024):
-                            size += len(chunk)
-                            if size > MAX_REPLAY:
+            try:
+                with os.fdopen(descriptor, "wb") as output:
+                    for _ in range(5):
+                        replay_url(url)
+                        async with http.get(url, allow_redirects=False) as response:
+                            if response.status in {301, 302, 303, 307, 308}:
+                                location = response.headers.get("Location")
+                                if not location:
+                                    raise ValueError(
+                                        "Replay download redirect missing Location header"
+                                    )
+                                url = urljoin(url, location)
+                                continue
+                            if response.status != 200:
+                                raise ValueError(
+                                    f"Replay download failed (HTTP {response.status})"
+                                )
+                            if (
+                                response.content_length
+                                and response.content_length > MAX_REPLAY
+                            ):
                                 raise ValueError(
                                     "Replay exceeds the 64 MiB download limit"
                                 )
-                            output.write(chunk)
-                        break
-                else:
-                    raise ValueError("Too many replay download redirects")
+                            size = 0
+                            async for chunk in response.content.iter_chunked(64 * 1024):
+                                size += len(chunk)
+                                if size > MAX_REPLAY:
+                                    raise ValueError(
+                                        "Replay exceeds the 64 MiB download limit"
+                                    )
+                                await asyncio.to_thread(output.write, chunk)
+                            break
+                    else:
+                        raise ValueError("Too many replay download redirects")
+            except OSError as exc:
+                raise ValueError(
+                    "Cannot write replay cache; check server storage space and permissions"
+                ) from exc
             try:
                 await asyncio.to_thread(replay_version, temp)
             except Exception as exc:
                 raise ValueError(
                     "Downloaded file is not a supported SC2 replay archive"
                 ) from exc
-            temp.replace(path)
+            try:
+                await asyncio.to_thread(temp.replace, path)
+            except OSError as exc:
+                raise ValueError(
+                    "Cannot write replay cache; check server storage space and permissions"
+                ) from exc
             return path
         finally:
             temp.unlink(missing_ok=True)
