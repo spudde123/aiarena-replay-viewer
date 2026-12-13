@@ -69,8 +69,12 @@ async def test_demo_scene_stream_is_available_without_media(client):
     await scene.send_json({"token": hello["token"]})
     packet = await scene.receive_json()
     assert packet["type"] == "scene" and len(packet["units"]) == 2
+    assert len(packet["units"][0]) == 12 and packet["units"][0][11] is None
     assert packet["units"][0][0] == "9007199254740993"
     assert packet["state"]["source"] == "demo"
     assert packet["state"]["panels"]["error"].startswith("Synthetic")
+    lobby_status = await http.get("/lobby/status")
+    assert lobby_status.headers["Cache-Control"] == "no-store"
+    assert await lobby_status.json() == {"enabled": False}
     await control.close()
     await scene.close()

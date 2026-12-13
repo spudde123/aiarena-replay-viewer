@@ -1,4 +1,4 @@
-"""JSON panels paired to captured RGB, not falsely aligned to browser presentation."""
+"""JSON panels paired to raw capture boundaries, not browser presentation."""
 
 from .capture import Sample
 from .replay_data import ReplayData

@@ -258,6 +258,8 @@ def test_roster_filters_pagination_caps_and_unknown_types():
     assert scene.roster(search="marine")["total"] == 45
     assert scene.roster(search="90")["items"][0]["tag"] == "90"
     assert scene.roster(search="#90")["items"][0]["tag"] == "90"
+    # Exact #tag search must not match tags that merely contain the digits.
+    assert [u["tag"] for u in scene.roster(search="#9")["items"]] == ["9"]
     assert capture([unit(type=18)]).roster(search="command center")["total"] == 1
     capped = capture([unit(tag=i + 1, type=9000) for i in range(10)], max_units=2)
     assert len(capped.units) == 2 and capped.omitted_units == 8

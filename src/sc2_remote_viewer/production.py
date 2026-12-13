@@ -296,7 +296,11 @@ def capture_activity(
         if progress is None:
             group[3] += 1
         else:
-            group[2] = sorted([*group[2], progress], reverse=True)[:MAX_BARS]
+            bars = group[2]
+            if len(bars) < MAX_BARS or progress > bars[-1]:
+                bars.append(progress)
+                bars.sort(reverse=True)
+                del bars[MAX_BARS:]
 
     def inventory_add(owner, product, ready, pending):
         nonlocal omitted_inventory
@@ -321,22 +325,16 @@ def capture_activity(
     # Prefer authoritative top-level completed records over passenger duplicates,
     # even if a unit is also listed in one or more visible transports.
     ready_tags = set()
-    for unit in visible:
-        product = catalog.unit(unit.unit_type)
-        if (
-            finite(unit.build_progress)
-            and unit.build_progress >= 1
-            and unit.tag not in ready_tags
-        ):
-            inventory_add(unit.owner, product, 1, 0)
-            ready_tags.add(unit.tag)
-
     seen_units = set()
     for unit in visible:
         if unit.tag in seen_units:
             continue
         seen_units.add(unit.tag)
         current = catalog.unit(unit.unit_type)
+        ready = finite(unit.build_progress) and unit.build_progress >= 1
+        if ready:
+            inventory_add(unit.owner, current, 1, 0)
+            ready_tags.add(unit.tag)
         incomplete = active(unit.build_progress)
         shell = "egg" in current.name.lower() or "cocoon" in current.name.lower()
         replaced = False
@@ -366,8 +364,7 @@ def capture_activity(
             elif (
                 index == 0
                 and current.is_structure
-                and finite(unit.build_progress)
-                and unit.build_progress >= 1
+                and ready
                 and product.kind == "unit"
                 and product.is_structure
                 and product.replaces_construction

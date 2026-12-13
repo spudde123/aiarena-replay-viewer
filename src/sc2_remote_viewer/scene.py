@@ -2,7 +2,7 @@
 
 import base64
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import EllipsisType
 
 import numpy as np
@@ -19,12 +19,17 @@ class Grid:
     width: int
     height: int
     data: bytes
+    _b64: str | None = field(default=None, init=False, repr=False, compare=False)
 
     def public(self):
+        encoded = self._b64
+        if encoded is None:
+            encoded = base64.b64encode(self.data).decode("ascii")
+            object.__setattr__(self, "_b64", encoded)
         return {
             "width": self.width,
             "height": self.height,
-            "data": base64.b64encode(self.data).decode("ascii"),
+            "data": encoded,
             "encoding": "u8-base64",
             "origin": "bottom_left",
         }

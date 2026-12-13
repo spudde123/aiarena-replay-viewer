@@ -21,7 +21,7 @@ class Playback:
         self.reset(now)
 
     def set_speed(self, speed: float, now: float):
-        if speed not in SPEEDS:
+        if isinstance(speed, bool) or speed not in SPEEDS:
             raise ValueError("Unsupported speed")
         self.speed = speed
         self.reset(now)

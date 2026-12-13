@@ -6,7 +6,7 @@ This is latest-capture HTML inspection, not RGB picking or SC2 unit commands.
 import math
 import re
 from bisect import bisect_left
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 from s2clientprotocol import raw_pb2
 
@@ -17,12 +17,14 @@ MAX_ORDERS = 16
 MAX_PASSENGERS = 32
 PAGE_SIZE = 40
 MAX_TAG = (1 << 64) - 1
+_SEP_RE = re.compile(r"[\s_-]+")
+_TAG_RE = re.compile(r"[1-9][0-9]{0,19}")
 
 
 def valid_tag(value):
     return (
         isinstance(value, str)
-        and re.fullmatch(r"[1-9][0-9]{0,19}", value) is not None
+        and _TAG_RE.fullmatch(value) is not None
         and int(value) <= MAX_TAG
     )
 
@@ -50,7 +52,7 @@ class Position:
     z: float | None = None
 
     def public(self):
-        return asdict(self)
+        return {"x": self.x, "y": self.y, "z": self.z}
 
 
 def position(proto):
@@ -146,7 +148,14 @@ class Unit:
     def public(self):
         return {
             **self.row(),
-            "vitals": asdict(self.vitals),
+            "vitals": {
+                "health": self.vitals.health,
+                "health_max": self.vitals.health_max,
+                "shield": self.vitals.shield,
+                "shield_max": self.vitals.shield_max,
+                "energy": self.vitals.energy,
+                "energy_max": self.vitals.energy_max,
+            },
             "position": self.position.public() if self.position else None,
             "upgrades": dict(zip(("attack", "armor", "shield"), self.upgrades)),
             "assigned_harvesters": self.harvesters[0],
@@ -189,19 +198,30 @@ class UnitScene:
         )
 
     def roster(self, page=0, player=None, type_id=None, search=""):
-        needle = re.sub(r"[\s_-]+", "", search.casefold())
+        needle = _SEP_RE.sub("", search.casefold())
+        exact_tag = None
         if needle.startswith("#") and needle[1:].isdigit():
-            needle = needle[1:]
+            exact_tag = needle[1:]
+        norm_names: dict[int, str] = {}
+
+        def matches(u):
+            if exact_tag is not None:
+                return str(u.tag) == exact_tag
+            if not needle:
+                return True
+            pid = u.product.id
+            name = norm_names.get(pid)
+            if name is None:
+                name = _SEP_RE.sub("", u.product.name.casefold())
+                norm_names[pid] = name
+            return needle in name or needle in str(u.tag)
+
         values = [
             u
             for u in (self.units if self.available else ())
             if (player is None or u.player_id == player)
             and (type_id is None or u.product.id == type_id)
-            and (
-                not needle
-                or needle in re.sub(r"[\s_-]+", "", u.product.name.casefold())
-                or needle in str(u.tag)
-            )
+            and matches(u)
         ]
         values.sort(key=lambda u: (u.player_id, u.product.name.casefold(), u.tag))
         pages = max(1, (len(values) + PAGE_SIZE - 1) // PAGE_SIZE)
@@ -271,9 +291,10 @@ def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UN
         for p in u.passengers
         if p.tag and p.tag != u.tag
     }
+    ordered_visible = sorted(visible.items())
     records = {}
     omitted = 0
-    for tag, proto in sorted(visible.items()):
+    for tag, proto in ordered_visible:
         if proto.owner not in participants:
             continue
         if len(records) >= max_units:
@@ -308,7 +329,9 @@ def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UN
                     target_point,
                 )
             )
-        passengers = tuple(dict.fromkeys(p.tag for p in proto.passengers if p.tag))
+        passengers = tuple(
+            dict.fromkeys(p.tag for p in proto.passengers if p.tag and p.tag != tag)
+        )
         records[tag] = Unit(
             tag=tag,
             player_id=proto.owner,
@@ -345,8 +368,8 @@ def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UN
     # but reported cargo membership still wins over a possibly stale own pose.
     # Never turn a transport position into the passenger's own position/orders.
     seen = set()
-    for _, transport in sorted(visible.items()):
-        if transport.owner not in participants:
+    for _, transport in ordered_visible:
+        if transport.owner not in participants or not transport.passengers:
             continue
         point = position(transport.pos) if transport.HasField("pos") else None
         for passenger in transport.passengers:

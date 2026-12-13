@@ -97,6 +97,7 @@ def create_app(
     lock = asyncio.Lock()
     controller = None
     viewers = []
+    pending_viewers = 0
     submissions = RateLimit(rate=2, burst=10)
     rescans = RateLimit(rate=0.5, burst=1)
     refreshing = False
@@ -124,36 +125,62 @@ def create_app(
             raise web.HTTPForbidden(text="Cross-origin access is disabled")
 
     async def control(request):
-        nonlocal controller
+        nonlocal controller, pending_viewers
         check_origin(request)
+        requested_match = request.query.get("match")
         async with lock:
             if current() is None or (lobby and lobby.phase != "playing"):
                 raise web.HTTPConflict(
                     text="No replay is currently available; return to the lobby"
                 )
-            if lobby and request.query.get("match", lobby.active) != lobby.active:
+            if lobby and (requested_match or lobby.active) != lobby.active:
                 raise web.HTTPConflict(
                     text="That match has finished; return to the lobby"
                 )
-            if len(viewers) >= max_viewers:
+            if len(viewers) + pending_viewers >= max_viewers:
                 raise web.HTTPServiceUnavailable(text="Viewer capacity reached")
-            ws = web.WebSocketResponse(
-                max_msg_size=4096, heartbeat=10, receive_timeout=45
-            )
-            await ws.prepare(request)
-            owner = {
-                "ws": ws,
-                "token": secrets.token_urlsafe(24),
-                "session": current(),
-                "selected_tag": None,
-                "scene": None,
-            }
-            viewers.append(owner)
-            if controller is None:
-                controller = owner
+            expected_session = current()
+            expected_match = lobby.active if lobby else None
+            pending_viewers += 1
+        reserved = True
+        ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=10, receive_timeout=45)
+        owner = None
+        stale = False
+        try:
+            async with asyncio.timeout(10):
+                await ws.prepare(request)
+            async with lock:
+                pending_viewers -= 1
+                reserved = False
+                if current() is not expected_session or (
+                    lobby
+                    and (lobby.phase != "playing" or lobby.active != expected_match)
+                ):
+                    stale = True
+                else:
+                    owner = {
+                        "ws": ws,
+                        "token": secrets.token_urlsafe(24),
+                        "session": expected_session,
+                        "selected_tag": None,
+                        "scene": None,
+                        "writer": None,
+                    }
+                    viewers.append(owner)
+                    if controller is None:
+                        controller = owner
+        except BaseException:
+            if reserved:
+                async with lock:
+                    pending_viewers -= 1
+            raise
+        if stale:
+            await ws.close(code=4001, message=b"Replay finished; return to lobby")
+            return ws
         events = asyncio.Queue(maxsize=128)
         overflow = False
         writer = None
+        close_args = None
         recent, seen = deque(), set()
         limiter = RateLimit()
 
@@ -183,25 +210,23 @@ def create_app(
                 await ws.send_json(message)
 
         async def write():
-            next_state = 0
-            try:
-                while not ws.closed:
-                    if overflow:
-                        await ws.close(code=1013, message=b"Slow viewer; reconnect")
-                        return
-                    try:
-                        event = await asyncio.wait_for(
-                            events.get(), max(0.001, next_state - time.monotonic())
-                        )
-                    except asyncio.TimeoutError:
-                        event = None
-                    if event is not None:
-                        await send(event)
-                    if time.monotonic() >= next_state:
-                        await send({"type": "state", **state_for(owner)})
-                        next_state = time.monotonic() + 0.2
-            finally:
-                await ws.close()
+            next_state = time.monotonic() + 0.2
+            while not ws.closed:
+                if overflow:
+                    await ws.close(code=1013, message=b"Slow viewer; reconnect")
+                    return
+                try:
+                    async with asyncio.timeout(
+                        max(0.001, next_state - time.monotonic())
+                    ):
+                        event = await events.get()
+                except TimeoutError:
+                    event = None
+                if event is not None:
+                    await send(event)
+                if time.monotonic() >= next_state:
+                    await send({"type": "state", **state_for(owner)})
+                    next_state = time.monotonic() + 0.2
 
         try:
             await send(
@@ -212,15 +237,15 @@ def create_app(
                 }
             )
             writer = asyncio.create_task(write())
+            owner["writer"] = writer
             async for message in ws:
                 if not limiter.allow():
-                    await ws.close(code=1008, message=b"Control rate exceeded")
+                    close_args = (1008, b"Control rate exceeded")
                     break
                 if message.type != WSMsgType.TEXT:
                     if message.type == WSMsgType.BINARY:
-                        await ws.close(
-                            code=1003, message=b"JSON text commands required"
-                        )
+                        close_args = (1003, b"JSON text commands required")
+                        break
                     continue
                 request_id = None
                 try:
@@ -287,7 +312,10 @@ def create_app(
                     )
             if owner["scene"]:
                 await owner["scene"].close()
-            await ws.close()
+            if close_args is not None:
+                await ws.close(code=close_args[0], message=close_args[1])
+            else:
+                await ws.close()
         return ws
 
     async def create_clip(request):
@@ -525,7 +553,14 @@ def create_app(
             controller = None
 
         async def leave(viewer):
-            with contextlib.suppress(ConnectionError, TimeoutError):
+            writer = viewer.get("writer")
+            if writer:
+                writer.cancel()
+                with contextlib.suppress(
+                    asyncio.CancelledError, ConnectionError, TimeoutError
+                ):
+                    await writer
+            with contextlib.suppress(ConnectionError, TimeoutError, RuntimeError):
                 async with asyncio.timeout(5):
                     await viewer["ws"].send_json({"type": "match_end"})
                     await viewer["ws"].close(
@@ -536,7 +571,9 @@ def create_app(
 
     async def lobby_state(_):
         if not lobby:
-            return web.json_response({"enabled": False})
+            return web.json_response(
+                {"enabled": False}, headers={"Cache-Control": "no-store"}
+            )
         return web.json_response(
             {"enabled": True, **lobby.public(), "viewers": len(viewers)},
             headers={"Cache-Control": "no-store"},

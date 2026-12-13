@@ -18,22 +18,19 @@ class Command:
     values: dict
 
 
+REQUEST_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")
+
+
 def error_request_id(data):
     value = data.get("id") if isinstance(data, dict) else None
-    return (
-        value
-        if isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value)
-        else None
-    )
+    return value if isinstance(value, str) and REQUEST_ID.fullmatch(value) else None
 
 
 def parse_command(data) -> Command:
     if not isinstance(data, dict):
         raise ValueError("Expected a command object")
     request_id, kind = data.get("id"), data.get("type")
-    if not isinstance(request_id, str) or not re.fullmatch(
-        r"[A-Za-z0-9_-]{1,80}", request_id
-    ):
+    if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
         raise ValueError("id must be 1..80 letters, digits, underscores or hyphens")
     fields = {
         "pause": {"paused"},
@@ -48,11 +45,7 @@ def parse_command(data) -> Command:
         raise ValueError("Unexpected or missing command fields")
     if kind == "pause" and type(data["paused"]) is not bool:
         raise ValueError("paused must be boolean")
-    if (
-        kind == "select"
-        and not (kind == "select" and data["tag"] is None)
-        and not valid_tag(data["tag"])
-    ):
+    if kind == "select" and data["tag"] is not None and not valid_tag(data["tag"]):
         raise ValueError(
             "tag must be a canonical positive uint64 decimal string (or null to clear selection)"
         )

@@ -42,6 +42,8 @@ class Session:
         self._cleaning = False
         self.end_requested = False
         self.cleanup_failed = False
+        self._snapshot_cache_key = None
+        self._snapshot_cache_value = None
 
     async def start(self):
         self.ready = asyncio.get_running_loop().create_future()
@@ -63,8 +65,19 @@ class Session:
             raise ValueError("Replay session is unavailable")
         return self.mailbox.put(command)
 
+    def _replay_panels(self, sample, frame_id):
+        replay = (
+            getattr(self.adapter, "replay_data", None) if self.adapter else DEMO_REPLAY
+        )
+        key = (frame_id, id(sample), id(replay))
+        if self._snapshot_cache_key != key:
+            self._snapshot_cache_value = replay_snapshot(replay, sample, frame_id)
+            self._snapshot_cache_key = key
+        return self._snapshot_cache_value
+
     def snapshot(self, *, selected_tag: str | None = None):
         sample = self.slot.sample
+        frame_id = self.slot.count
 
         return {
             "session_id": self.session_id,
@@ -76,21 +89,15 @@ class Session:
             "scene_error": getattr(self.adapter, "scene_error", None),
             "paused": self.playback.paused,
             "speed": self.playback.speed,
-            "frame_id": self.slot.count,
+            "frame_id": frame_id,
             "game_loop": sample.game_loop if sample else None,
             "inspection": selection_snapshot(
                 sample.units if sample else None,
                 selected_tag,
                 sample.game_loop if sample else None,
-                self.slot.count,
+                frame_id,
             ),
-            **replay_snapshot(
-                getattr(self.adapter, "replay_data", None)
-                if self.adapter
-                else DEMO_REPLAY,
-                sample,
-                self.slot.count,
-            ),
+            **self._replay_panels(sample, frame_id),
         }
 
     def unit_roster(self, **filters):

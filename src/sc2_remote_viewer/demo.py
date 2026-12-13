@@ -34,8 +34,8 @@ def demo_terrain():
 
 
 def demo_sample(tick):
-    z = -16 + 32 * 128 / 255
-    x = 20 + 3 * math.sin(tick / 120)
+    z = round(-16 + 32 * 128 / 255, 3)
+    x = round(20 + 3 * math.sin(tick / 120), 3)
     p1, p2 = Position(x, 22, z), Position(27, 26, z)
     units = (
         Unit(
@@ -73,14 +73,15 @@ def demo_sample(tick):
             str(u.tag),
             u.product.id,
             u.player_id,
-            u.position.x,
-            u.position.y,
-            z,
+            round(u.position.x, 3),
+            round(u.position.y, 3),
+            round(z, 3),
             0.5,
             0,
-            u.vitals.health / u.vitals.health_max,
+            round(u.vitals.health / u.vitals.health_max, 3),
             1,
             0,
+            None,
         )
         for u in units
     )
