@@ -47,7 +47,11 @@ test('plus, equals, and minus step through the speed ladder without wrapping', (
 
   const count = v.sent.length;
   assert.equal(press(v, '+'), true);
-  assert.equal(v.sent.length, count, 'top endpoint must not send redundant speed');
+  assert.equal(
+    v.sent.length,
+    count,
+    'top endpoint must not send redundant speed',
+  );
 
   for (let i = 0; i < 8; i++) {
     press(v, '-');

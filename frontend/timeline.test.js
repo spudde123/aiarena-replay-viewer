@@ -44,7 +44,13 @@ test('decodeChunk expands keyframes and row/detail/creep/activity deltas accurat
         omitted_units: 0,
         creep_available: true,
         creep: creep1,
-        activity: { available: true, game_loop: 0, frame_id: 1, production: [], inventory: [] },
+        activity: {
+          available: true,
+          game_loop: 0,
+          frame_id: 1,
+          production: [],
+          inventory: [],
+        },
         details_available: true,
         details_error: null,
         omitted_details: 0,
@@ -72,7 +78,9 @@ test('decodeChunk expands keyframes and row/detail/creep/activity deltas accurat
           del: ['20'],
         },
         details_delta: {
-          set: [{ tag: '10', name: 'Marine', player_id: 1, type_id: 48, hp: 40 }],
+          set: [
+            { tag: '10', name: 'Marine', player_id: 1, type_id: 48, hp: 40 },
+          ],
           del: ['20'],
         },
       },
@@ -132,13 +140,19 @@ test('evaluateReplay computes economy, 15s recent deaths, and bounded chat at an
     ],
   };
 
-  const early = JSON.parse(JSON.stringify(evaluateReplay(replay, 150, 10, null)));
+  const early = JSON.parse(
+    JSON.stringify(evaluateReplay(replay, 150, 10, null)),
+  );
   assert.equal(early.players[0].stats.minerals, 50);
   assert.equal(early.players[0].stats.age_loops, 140);
-  assert.deepEqual(early.recent_deaths, [{ player_id: 1, name: 'SCV', count: 1 }]);
+  assert.deepEqual(early.recent_deaths, [
+    { player_id: 1, name: 'SCV', count: 1 },
+  ]);
   assert.equal(early.chat.length, 1);
 
-  const later = JSON.parse(JSON.stringify(evaluateReplay(replay, 350, 40, null)));
+  const later = JSON.parse(
+    JSON.stringify(evaluateReplay(replay, 350, 40, null)),
+  );
   assert.equal(later.players[0].stats.minerals, 300);
   // Loop 10 is outside (350 - 336 = 14) window
   assert.deepEqual(later.recent_deaths, [
@@ -176,7 +190,19 @@ test('compact-v1 details expand with current unit position and filter roster cle
         omitted_details: 0,
         units: [['10', 48, 1, 10, 20, 8, 0.5, 0, 1, 1, 0, null]],
         details: [
-          ['10', 1, 48, null, [45, 45, 0, 0, 0, 0], 1, 256 | 1 | 4 | 16, 0, 0, null, 0],
+          [
+            '10',
+            1,
+            48,
+            null,
+            [45, 45, 0, 0, 0, 0],
+            1,
+            256 | 1 | 4 | 16,
+            0,
+            0,
+            null,
+            0,
+          ],
         ],
       },
       {
@@ -202,7 +228,11 @@ test('compact-v1 details expand with current unit position and filter roster cle
   const f1 = decoded.frames[1];
   const expanded = JSON.parse(
     JSON.stringify(
-      expandDetail(f1.detailsByTag.get('10'), f1.unitsByTag.get('10'), typeNames),
+      expandDetail(
+        f1.detailsByTag.get('10'),
+        f1.unitsByTag.get('10'),
+        typeNames,
+      ),
     ),
   );
   assert.equal(expanded.name, 'Marine');
@@ -215,7 +245,9 @@ test('compact-v1 details expand with current unit position and filter roster cle
   assert.deepEqual(expanded.orders, []);
 
   const roster = JSON.parse(
-    JSON.stringify(filterRoster(f1, 'demo', new URLSearchParams('search=marine'), typeNames)),
+    JSON.stringify(
+      filterRoster(f1, 'demo', new URLSearchParams('search=marine'), typeNames),
+    ),
   );
   assert.equal(roster.total, 1);
   assert.equal(roster.items[0].name, 'Marine');

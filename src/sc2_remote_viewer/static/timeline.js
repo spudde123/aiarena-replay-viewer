@@ -470,7 +470,10 @@
       }
       const next = await response.json();
       this.manifest = next;
-      if (this.replayMeta && next.duration_loops > this.replayMeta.duration_loops) {
+      if (
+        this.replayMeta &&
+        next.duration_loops > this.replayMeta.duration_loops
+      ) {
         this.replayMeta = {
           ...this.replayMeta,
           duration_loops: next.duration_loops,
@@ -653,7 +656,7 @@
 
     present(forceSnap = false) {
       const chunk = this.chunks.get(this.currentChunkIndex);
-      if (!chunk || !chunk.frames.length) {
+      if (!chunk?.frames.length) {
         return;
       }
       const frame = chunk.frames[this.currentFrameIndex];
@@ -822,7 +825,10 @@
       }
       this.currentChunkIndex = targetChunk;
       const hi = upperBound(chunk.frames, (f) => f.game_loop, clamped);
-      this.currentFrameIndex = Math.max(0, Math.min(chunk.frames.length - 1, hi - 1));
+      this.currentFrameIndex = Math.max(
+        0,
+        Math.min(chunk.frames.length - 1, hi - 1),
+      );
       this.playheadLoop = clamped;
       this.buffering = false;
       this.prefetch(targetChunk + 1);

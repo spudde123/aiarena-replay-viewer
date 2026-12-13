@@ -151,9 +151,7 @@ test('local lobby filters literal filenames, queues catalog IDs, and links cache
   assert.equal(list.children.length, 1);
   await list.children[0].children[1].onclick();
   assert.deepEqual(
-    JSON.parse(
-      ui.requests.find((r) => r.path === '/lobby/queue').options.body,
-    ),
+    JSON.parse(ui.requests.find((r) => r.path === '/lobby/queue').options.body),
     { match_id: state.replays[1].id },
   );
 });
@@ -258,5 +256,8 @@ test('ready-to-watch library paginates 10 per page and filters by player, race, 
   ui.get('library-filter').oninput();
   assert.equal(ui.get('cached-matches').children.length, 0);
   assert.equal(ui.get('library-empty').hidden, false);
-  assert.match(ui.get('library-empty').textContent, /No matching cached replays/);
+  assert.match(
+    ui.get('library-empty').textContent,
+    /No matching cached replays/,
+  );
 });

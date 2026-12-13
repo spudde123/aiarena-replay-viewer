@@ -592,7 +592,10 @@ class TacticalView {
     this.previous = {
       ...packet,
       received: packet.received ?? now,
-      maps: { visibility: packet.visibility ?? null, creep: packet.creep ?? null },
+      maps: {
+        visibility: packet.visibility ?? null,
+        creep: packet.creep ?? null,
+      },
     };
     this.next = nextPacket
       ? {
@@ -824,9 +827,7 @@ class TacticalView {
       !b.state.paused &&
       b.game_loop > a.game_loop &&
       b.game_loop - a.game_loop <= 64;
-    const fraction = allow
-      ? Math.max(0, Math.min(1, this.blendFraction))
-      : 1;
+    const fraction = allow ? Math.max(0, Math.min(1, this.blendFraction)) : 1;
     this.presented = allow && fraction < 1 ? a : b;
     this.rows = blendRows(a?.units || [], b.units, fraction, allow);
     const packet = this.presented;

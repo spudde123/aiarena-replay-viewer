@@ -148,7 +148,9 @@
         fmt(sample?.workers),
         `${fmt(sample?.supply_used)} / ${fmt(sample?.supply_cap)}`,
       ];
-      next.forEach((value, statIndex) => text(view.stats[statIndex], value));
+      next.forEach((value, statIndex) => {
+        text(view.stats[statIndex], value);
+      });
     });
   }
   function economy(data) {

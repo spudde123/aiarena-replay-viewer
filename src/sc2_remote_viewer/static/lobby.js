@@ -59,7 +59,9 @@
 
     setText(
       'library-count',
-      search ? `${filtered.length} of ${all.length} cached` : `${all.length} cached`,
+      search
+        ? `${filtered.length} of ${all.length} cached`
+        : `${all.length} cached`,
     );
     const controls = $('library-controls');
     if (controls) {
@@ -158,7 +160,8 @@
           const link = document.createElement('a');
           link.className = 'primary button-link';
           link.href = cached.url;
-          link.textContent = cached.status === 'baking' ? 'Processing…' : 'Watch';
+          link.textContent =
+            cached.status === 'baking' ? 'Processing…' : 'Watch';
           item.append(name, link);
           return item;
         }
@@ -167,7 +170,11 @@
         button.className = 'quiet';
         const active = file.id === latest.active;
         const queued = latest.queue.includes(file.id);
-        button.textContent = active ? 'Processing' : queued ? 'Queued' : 'Process';
+        button.textContent = active
+          ? 'Processing'
+          : queued
+            ? 'Queued'
+            : 'Process';
         button.setAttribute('aria-label', `Process ${file.name}`);
         button.disabled =
           submitting ||
@@ -228,7 +235,9 @@
       progress && progress.duration_loops > 0
         ? Math.min(
             100,
-            Math.round((progress.buffered_loops / progress.duration_loops) * 100),
+            Math.round(
+              (progress.buffered_loops / progress.duration_loops) * 100,
+            ),
           )
         : 0;
     setText(

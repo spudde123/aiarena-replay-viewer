@@ -25,8 +25,6 @@
   let typeId = null;
   let page = 0;
   let pages = 1;
-  let pending = null;
-  let generation = 0;
   let searchTimer = null;
   const owner = (id) =>
     state?.replay?.participants.find((p) => p.id === id)?.name ||
@@ -410,7 +408,6 @@
     }
   }
   function invalidate() {
-    generation++;
     page = 0;
     lastRosterFrame = -1;
     refresh();

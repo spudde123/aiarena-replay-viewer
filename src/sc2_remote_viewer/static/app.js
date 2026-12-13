@@ -345,7 +345,9 @@ async function enter() {
     }
     return;
   }
-  const watchMatch = location.pathname.match(/^\/watch\/([A-Za-z0-9_-]{1,64})$/);
+  const watchMatch = location.pathname.match(
+    /^\/watch\/([A-Za-z0-9_-]{1,64})$/,
+  );
   let timelineId = watchMatch ? watchMatch[1] : null;
   if (!timelineId) {
     try {
