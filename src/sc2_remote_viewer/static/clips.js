@@ -94,7 +94,7 @@
   let previousTime;
   let presentedKey;
   const $ = (id) => document.getElementById(id);
-  function present() {
+  function present(forceSnap = false) {
     const frame = data.frames[index];
     const unit = frame.details.find((u) => u.tag === selected);
     const inspection = {
@@ -119,13 +119,42 @@
       inspection,
     };
     const key = JSON.stringify([index, selected, paused, speed]);
-    if (key !== presentedKey) {
+    const stateChanged = key !== presentedKey;
+    if (stateChanged) {
       presentedKey = key;
-      window.TacticalView.presentClip({
-        ...frame,
-        sequence: ++sequence,
-        state,
-      });
+      sequence++;
+    }
+    let nextPacket = null;
+    let fraction = 1;
+    let allowBlend = false;
+    if (!forceSnap && !paused && index + 1 < data.frames.length) {
+      const nextFrame = data.frames[index + 1];
+      const span = nextFrame.game_loop - frame.game_loop;
+      if (span > 0) {
+        const playheadLoop = data.frames[0].game_loop + elapsed * 22.4;
+        fraction = Math.max(
+          0,
+          Math.min(1, (playheadLoop - frame.game_loop) / span),
+        );
+        nextPacket = {
+          ...nextFrame,
+          sequence,
+          state,
+        };
+        allowBlend = true;
+      }
+    }
+    if (stateChanged || allowBlend) {
+      window.TacticalView.presentClip(
+        {
+          ...frame,
+          sequence,
+          state,
+        },
+        nextPacket,
+        fraction,
+        allowBlend,
+      );
     }
     $('clip-position').value = String(elapsed);
     $('clip-timing').textContent =
@@ -174,14 +203,14 @@
         ) {
           index++;
         }
-        present();
+        present(true);
       };
       await window.TacticalView.startClip(data.terrain, data.camera);
       $('scene-empty').hidden = true;
       $('connection').textContent = 'Saved clip';
       $('connection-dot').dataset.state = 'connected';
       $('command-status').textContent = '';
-      present();
+      present(true);
       function tick(now) {
         if (previousTime !== undefined && !paused) {
           elapsed += Math.min(0.25, (now - previousTime) / 1000) * speed;
@@ -253,7 +282,9 @@
           index++;
         }
       }
-      present();
+      present(
+        paused || type === 'step' || type === 'step_back' || type === 'skip',
+      );
     },
     roster(query) {
       const frame = data.frames[index];

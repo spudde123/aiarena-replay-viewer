@@ -206,3 +206,57 @@ test('local lobby refresh updates catalog and preserves state on failure', async
   assert.equal(ui.get('local-replays').children.length, 3);
   assert.match(ui.get('queue-notice').textContent, /Found 3 replay files/);
 });
+
+test('ready-to-watch library paginates 10 per page and filters by player, race, map, or ID', async () => {
+  const state = localState();
+  state.timelines = Array.from({ length: 14 }, (_, i) => ({
+    timeline_id: `a${100 + i}_s8_p0`,
+    match_id: String(100 + i),
+    label: `Match #${100 + i}`,
+    status: i === 0 ? 'baking' : 'ready',
+    map_name: i === 12 ? 'Abyssal Reef' : 'Pylon AIE',
+    participants: [
+      { id: 1, name: i === 12 ? 'UniqueBot' : `Alpha${i}`, race: 'Zerg' },
+      { id: 2, name: `Beta${i}`, race: 'Terran' },
+    ],
+    duration_loops: 13440,
+    buffered_loops: i === 0 ? 6720 : 13440,
+    size_bytes: 12 * 1048576,
+    url: `/watch/a${100 + i}_s8_p0`,
+  }));
+  const ui = lobby(state);
+  await tick();
+
+  assert.equal(ui.get('library-controls').hidden, false);
+  assert.equal(ui.get('library-pager').hidden, false);
+  assert.equal(ui.get('library-prev').disabled, true);
+  assert.equal(ui.get('library-next').disabled, false);
+  assert.equal(ui.get('library-page').textContent, 'Page 1 of 2');
+  assert.equal(ui.get('library-count').textContent, '14 cached');
+  assert.equal(ui.get('cached-matches').children.length, 10);
+
+  // Page 2 shows the remaining 4 items
+  ui.get('library-next').onclick();
+  assert.equal(ui.get('library-page').textContent, 'Page 2 of 2');
+  assert.equal(ui.get('library-prev').disabled, false);
+  assert.equal(ui.get('library-next').disabled, true);
+  assert.equal(ui.get('cached-matches').children.length, 4);
+
+  // Filtering resets back to page 1 and hides the pager when <= 10 results
+  ui.get('library-filter').value = 'abyssal';
+  ui.get('library-filter').oninput();
+  assert.equal(ui.get('cached-matches').children.length, 1);
+  assert.equal(ui.get('library-pager').hidden, true);
+  assert.equal(ui.get('library-count').textContent, '1 of 14 cached');
+  assert.equal(
+    ui.get('cached-matches').children[0].children[1].href,
+    '/watch/a112_s8_p0',
+  );
+
+  // Unmatched search shows friendly empty state
+  ui.get('library-filter').value = 'no-such-bot';
+  ui.get('library-filter').oninput();
+  assert.equal(ui.get('cached-matches').children.length, 0);
+  assert.equal(ui.get('library-empty').hidden, false);
+  assert.match(ui.get('library-empty').textContent, /No matching cached replays/);
+});

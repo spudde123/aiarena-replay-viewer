@@ -12,6 +12,7 @@
     const seconds = Math.floor(((loops || 0) * 5) / 112);
     return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   };
+  const LIBRARY_PAGE_SIZE = 10;
   let busy = false;
   let submitting = false;
   let rescanning = false;
@@ -21,33 +22,75 @@
   let historyKey = '';
   let queueKey = '';
   let libraryKey = '';
+  let libraryPage = 0;
   let local = false;
   let names = new Map();
   let cachedByMatch = new Map();
   const label = (id) =>
     local ? names.get(id) || 'Unavailable replay' : `Match #${id}`;
 
+  function matchesLibrarySearch(item, needle) {
+    if (!needle) {
+      return true;
+    }
+    const parts = [
+      item.label,
+      item.map_name,
+      item.match_id,
+      item.timeline_id,
+      ...(item.participants || []).flatMap((p) => [p.name, p.race]),
+    ];
+    return parts.some(
+      (part) => part && String(part).toLocaleLowerCase().includes(needle),
+    );
+  }
+
   function renderLibrary(timelines) {
-    const items = timelines || [];
+    const all = timelines || [];
+    const filterEl = $('library-filter');
+    const search = filterEl ? filterEl.value.trim().toLocaleLowerCase() : '';
+    const filtered = search
+      ? all.filter((item) => matchesLibrarySearch(item, search))
+      : all;
+    const pages = Math.max(1, Math.ceil(filtered.length / LIBRARY_PAGE_SIZE));
+    libraryPage = Math.max(0, Math.min(libraryPage, pages - 1));
+    const start = libraryPage * LIBRARY_PAGE_SIZE;
+    const visible = filtered.slice(start, start + LIBRARY_PAGE_SIZE);
+
     setText(
       'library-count',
-      `${items.length} cached`,
+      search ? `${filtered.length} of ${all.length} cached` : `${all.length} cached`,
     );
-    const key = JSON.stringify(
-      items.map((t) => [
+    const controls = $('library-controls');
+    if (controls) {
+      controls.hidden = all.length === 0;
+    }
+    const pager = $('library-pager');
+    if (pager) {
+      pager.hidden = pages <= 1;
+      $('library-prev').disabled = libraryPage <= 0;
+      $('library-next').disabled = libraryPage >= pages - 1;
+      setText('library-page', `Page ${libraryPage + 1} of ${pages}`);
+    }
+
+    const key = JSON.stringify([
+      search,
+      libraryPage,
+      pages,
+      visible.map((t) => [
         t.timeline_id,
         t.status,
         t.buffered_loops,
         t.duration_loops,
         t.size_bytes,
       ]),
-    );
+    ]);
     if (key === libraryKey) {
       return;
     }
     libraryKey = key;
     $('cached-matches').replaceChildren(
-      ...items.map((item) => {
+      ...visible.map((item) => {
         const li = document.createElement('li');
         li.className = 'cached-match-item';
         const info = document.createElement('div');
@@ -77,7 +120,10 @@
         return li;
       }),
     );
-    $('library-empty').hidden = items.length > 0;
+    $('library-empty').hidden = visible.length > 0;
+    $('library-empty').textContent = all.length
+      ? 'No matching cached replays.'
+      : 'No baked replays cached yet. Queue a match below to bake it.';
   }
 
   function renderFiles() {
@@ -314,6 +360,26 @@
     submit($('match-id').value.trim());
   };
   $('replay-filter').oninput = renderFiles;
+  if ($('library-filter')) {
+    $('library-filter').oninput = () => {
+      libraryPage = 0;
+      renderLibrary(latest?.timelines || []);
+    };
+  }
+  if ($('library-prev')) {
+    $('library-prev').onclick = () => {
+      if (libraryPage > 0) {
+        libraryPage--;
+        renderLibrary(latest?.timelines || []);
+      }
+    };
+  }
+  if ($('library-next')) {
+    $('library-next').onclick = () => {
+      libraryPage++;
+      renderLibrary(latest?.timelines || []);
+    };
+  }
   $('replay-refresh').onclick = async () => {
     if (!local || rescanning) {
       return;

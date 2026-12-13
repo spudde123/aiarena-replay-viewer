@@ -610,8 +610,8 @@ class TacticalView {
       (packet.state.replay?.participants || []).map((p) => [p.id, p]),
     );
   }
-  presentClip(packet) {
-    this.presentTimeline(packet, null, 1, false);
+  presentClip(packet, nextPacket = null, fraction = 1, allowBlend = false) {
+    this.presentTimeline(packet, nextPacket, fraction, allowBlend);
   }
   setInputBlocked(value) {
     this.input?.setBlocked(value);

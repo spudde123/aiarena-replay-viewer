@@ -10,6 +10,7 @@ const source = readFileSync(
 function player() {
   const elements = new Map();
   const packets = [];
+  const calls = [];
   const requests = [];
   const ticks = [];
   const storage = new Map();
@@ -50,8 +51,9 @@ function player() {
       addEventListener() {},
       TacticalView: {
         async startClip() {},
-        presentClip(packet) {
+        presentClip(packet, nextPacket = null, fraction = 1, allowBlend = false) {
           packets.push(packet);
+          calls.push({ packet, nextPacket, fraction, allowBlend });
         },
       },
     },
@@ -86,6 +88,7 @@ function player() {
     created: context.window.CreatedClips,
     element,
     packets,
+    calls,
     requests,
     ticks,
   };
@@ -130,11 +133,20 @@ test('clip play, speed, end and looping controls only affect local playback', as
   p.ticks.shift()(0);
   p.ticks.shift()(250);
   assert.equal(p.element('clip-position').value, '0.5');
+  const mid = p.calls.at(-1);
+  assert.equal(mid.allowBlend, true);
+  assert.equal(mid.packet.frame_id, 1);
+  assert.equal(mid.nextPacket.frame_id, 2);
+  assert.ok(
+    mid.fraction > 0.45 && mid.fraction < 0.55,
+    `Expected mid-frame blend fraction ~0.51, got ${mid.fraction}`,
+  );
   p.element('clip-loop').checked = false;
   for (let i = 2; i < 7; i++) {
     p.ticks.shift()(i * 250);
   }
   assert.equal(p.packets.at(-1).state.paused, true);
+  assert.equal(p.calls.at(-1).allowBlend, false);
   p.api.command('pause', { paused: false });
   assert.equal(p.packets.at(-1).frame_id, 1);
   p.element('clip-loop').checked = true;
