@@ -28,6 +28,7 @@
   let cachedByMatch = new Map();
   const label = (id) =>
     local ? names.get(id) || 'Unavailable replay' : `Match #${id}`;
+  const inlineLabel = (id) => (local ? label(id) : `match #${id}`);
 
   function matchesLibrarySearch(item, needle) {
     if (!needle) {
@@ -225,7 +226,7 @@
     $('current-title').setAttribute('data-local', String(local));
     setText(
       'current-title',
-      data.active ? `Processing ${label(data.active)}` : 'Ready',
+      data.active ? `Processing ${inlineLabel(data.active)}` : 'Ready',
     );
     const progress = data.progress;
     const pct =
@@ -351,7 +352,7 @@
         data.status === 'cleared'
           ? `Cleared ${data.count} queued replays.`
           : data.status === 'ending'
-            ? `Cancelling processing for ${label(data.match_id)}.`
+            ? `Cancelling processing for ${inlineLabel(data.match_id)}.`
             : data.status === 'baking'
               ? `${label(data.match_id)} is already processing.`
               : `${label(data.match_id)} queued for processing.`;

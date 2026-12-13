@@ -171,6 +171,10 @@ test('arena lobby navigates immediately on cache hit and shows live bake progres
   };
   const ui = lobby(state);
   await tick();
+  assert.equal(
+    ui.get('current-title').textContent,
+    'Processing match #5061863',
+  );
   assert.equal(ui.get('bake-progress').hidden, false);
   assert.equal(ui.get('bake-progress').value, 0.5);
   assert.equal(ui.get('join-match').hidden, false);
