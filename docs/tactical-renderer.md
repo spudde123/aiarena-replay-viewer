@@ -48,14 +48,16 @@ knowledge. Demo surfaces are synthetic.
 
 ## Interpolation
 
-Positions interpolate about one packet behind, only between compatible
-snapshots. Pauses, speed changes, backwards or large gaps (≥250ms or >64 loops),
-morphs, state changes, births/removals and jumps over eight world units snap
-instead. Stats, health, orders, grids and lifecycle change only at capture
-boundaries. There is no extrapolation; high-speed playback can snap.
+During forward VOD playback, unit positions interpolate smoothly at 60 fps
+between adjacent baked captures (`fraction` from `0` to `1`), only for
+compatible units (same tag, type, owner, and flags, within 64 loops and eight
+world units). Pauses, stepping, scrubbing, morphs, state changes, births/removals
+and teleports snap cleanly to the exact capture boundary. Stats, health, orders,
+creep grids and lifecycle facts always change only at capture boundaries.
 
-Saved clips play captures without interpolation. The clip player keeps grid
-changes so scrubbing backwards stays correct.
+Saved clips play captures without interpolation. Both the timeline player and
+clip player materialize creep masks per capture so scrubbing backwards always
+restores the exact earlier surface state.
 
 ## Display caveats
 

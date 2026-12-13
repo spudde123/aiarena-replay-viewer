@@ -9,14 +9,20 @@ projectiles, or spell effects).
 
 ## Features
 
-- **Shared playback, independent views:** Everyone watches the same replay in
-  sync while panning, zooming, and inspecting units independently.
-- **Match insights:** Live economy, production queue, unit/building inventory,
-  losses, chat, and per-unit vitals and orders.
-- **Local & AI Arena lobbies:** Queue local `.SC2Replay` files from a folder or
+- **Full-match scrubbing & independent playback:** Headless StarCraft II bakes
+  each replay into compact compressed chunks in seconds and then exits. Every
+  viewer gets their own timeline scrubber, play/pause, speed, camera, and unit
+  inspector.
+- **Persistent match library:** Baked timelines are stored in an LRU disk cache
+  (default 500 MB) so viewers can browse and watch previously baked matches
+  concurrently while SC2 bakes the next queued replay.
+- **Match insights:** Economy, production queue, unit/building inventory,
+  losses, chat, and per-unit vitals and orders synchronized to any scrubbed
+  timestamp.
+- **Local & AI Arena lobbies:** Pick local `.SC2Replay` files from a folder or
   pull matches by ID from [AI Arena](https://aiarena.net/).
 - **Shareable clips:** Save 10, 15, or 30-second highlights as standalone,
-  scrubbable links that play back without StarCraft II.
+  unlisted links sliced directly from baked timelines.
 
 ## Quick start (Docker)
 
@@ -58,9 +64,9 @@ Serve a folder of replays with a lobby picker:
 uv run sc2-remote-viewer local /path/to/replays --sc2 /path/to/StarCraftII
 ```
 
-Open **http://127.0.0.1:8080**, queue a file (listed newest first), and click
-**Watch replay**. Use **Refresh list** to pick up new files without interrupting
-playback.
+Open **http://127.0.0.1:8080**, bake a file (listed newest first), or open any
+previously cached match from **Ready to watch**. Use **Refresh list** to pick up
+new files without interrupting an active bake.
 
 Or open a single replay directly:
 
@@ -68,9 +74,10 @@ Or open a single replay directly:
 uv run sc2-remote-viewer local /path/to/match.SC2Replay --sc2 /path/to/StarCraftII
 ```
 
-Then open **http://127.0.0.1:8080** and click **Connect**. You can set `SC2PATH`
-instead of passing `--sc2`. Engine logs are written under `--data-dir/logs`
-(default `data/logs`).
+Then open **http://127.0.0.1:8080** — playback starts as soon as the first chunk
+is baked while the rest buffers in the background. You can set `SC2PATH` instead
+of passing `--sc2`. Engine logs are written under `--data-dir/logs` (default
+`data/logs`).
 
 ## AI Arena lobby
 
@@ -78,8 +85,8 @@ Copy `.env.example` to `.env` and fill in:
 
 - `AI_ARENA_TOKEN`: your AI Arena API token
 - `SECRET_WORD`: a nonnumeric secret word you can submit in the lobby's match ID
-  field to clear the waiting queue (optional `END_MATCH_SECRET_WORD` ends the
-  currently playing match)
+  field to clear the waiting bake queue (optional `END_MATCH_SECRET_WORD`
+  cancels the currently baking match)
 
 Then start the lobby:
 
@@ -87,27 +94,29 @@ Then start the lobby:
 uv run sc2-remote-viewer arena --sc2 /path/to/StarCraftII
 ```
 
-Open **http://127.0.0.1:8080**, enter a numeric AI Arena match ID, and join when
-ready. One match runs at a time with up to five queued; the first viewer to join
-controls playback while others spectate with their own camera and selection.
+Open **http://127.0.0.1:8080**, enter a numeric AI Arena match ID to bake (or
+open immediately if already cached), or pick any match from **Ready to watch**.
+One SC2 bake runs at a time with up to five queued; viewers can watch any baked
+or currently-baking match concurrently.
 
 ## Playback & controls
 
-Playback supports pause, single-loop stepping, and speeds from `0.25×` to `16×`
-(there is no seeking). By default, pauses auto-resume after 2 minutes and
-matches end after 1 wall-clock hour. Open the **Controls** panel in the viewer
-for keyboard shortcuts, or run `uv run sc2-remote-viewer <command> --help` for
-all CLI options.
+Playback supports scrubbing forward and backward across all buffered chunks,
+skip ±10s (`←`/`→`), previous/next capture (`,`/`.`), pause (`Space`), and
+speeds from `0.25×` to `16×`. Use `--bake-step` (`1, 2, 4, 8, 16`; default `8`)
+and `--timeline-cache-mb` (default `500`) to tune capture density and cache
+size. Open the **Controls** panel in the viewer for keyboard shortcuts, or run
+`uv run sc2-remote-viewer <command> --help` for all CLI options.
 
 `.env` in the working directory is loaded automatically, with existing
 environment variables taking precedence.
 
 ## Shareable clips
 
-While watching a replay, the controlling viewer can save the last 10, 15, or 30
-seconds of game time as a standalone clip. Each clip gets an unlisted
+While watching any timeline, click **Create clip** to save the last 10, 15, or
+30 seconds of game time as a standalone clip. Each clip gets an unlisted
 `/clips/<id>` link that anyone can watch, scrub, loop, and inspect without
-needing StarCraft II running.
+needing the full timeline cached.
 
 Clips are stored in `<data-dir>/clips/` (default `data/clips/`), keeping the
 newest **50 clips** server-wide (saving a new one removes the oldest). The

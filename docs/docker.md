@@ -42,9 +42,10 @@ docker run --rm -p 127.0.0.1:8080:8080 sc2-remote-viewer
    docker compose up --build
    ```
 
-   Open **http://127.0.0.1:8080**, queue a replay, click **Watch replay**, and
-   check that the game clock advances and units appear. Docker publishes only
-   the viewer's HTTP/WebSocket port on loopback; SC2's own port stays private.
+   Open **http://127.0.0.1:8080**, queue a replay to bake, open **Watch match**
+   (or any cached match from **Ready to watch**), and check that the game clock
+   advances and units appear. Docker publishes only the viewer's HTTP port on
+   loopback; SC2's own port stays private.
 
 **Already have the files elsewhere?** Set the following in your shell or add
 these lines to the repository's local `.env` (do not overwrite existing secrets):
@@ -58,8 +59,9 @@ VIEWER_PORT=8080
 If using Docker Desktop from PowerShell, use paths such as `C:/sc2/StarCraftII`.
 The paths must exist and be accessible to Docker. The container runs as UID
 1000 and needs read access to replays and execute permission on `SC2_x64`.
-The two host directories are mounted read-only. Logs, clips and the Arena replay
-cache live separately in the writable `viewer-data` Docker volume.
+The two host directories are mounted read-only. Logs, clips, baked timelines
+and the Arena replay cache live separately in the writable `viewer-data` Docker
+volume.
 `docker compose down` stops the viewer and keeps that volume; `down -v` deletes it.
 
 To try one replay with an explicit map, **stop the running viewer first**, then
