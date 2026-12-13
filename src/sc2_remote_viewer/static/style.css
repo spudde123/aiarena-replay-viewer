@@ -80,6 +80,10 @@
   color: var(--muted);
   opacity: 1;
 }
+.lobby-intro {
+  margin: 0 0 18px;
+  font-size: 13px;
+}
 #lobby-description a {
   color: var(--blue);
   text-decoration: underline;

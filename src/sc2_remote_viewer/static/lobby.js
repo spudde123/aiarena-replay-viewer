@@ -216,9 +216,6 @@
       if ($('lobby-badge')) {
         $('lobby-badge').textContent = 'LOCAL';
       }
-      if ($('lobby-heading')) {
-        $('lobby-heading').textContent = 'SC2 Replay Viewer';
-      }
       $('lobby-description').textContent =
         'Watch local StarCraft II replays in your browser. Open a cached match below, or process a file from the folder.';
       $('request-title').textContent = 'Local replays';
