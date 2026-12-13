@@ -1,31 +1,27 @@
-"""Shared replay HTTP/WebSocket server and local browser assets."""
+"""Progressive chunked VOD HTTP server, bake lobby, clips, and local browser assets."""
 
 import asyncio
-import contextlib
 import hashlib
-import json
 import re
-import secrets
 import time
-from collections import deque
 from functools import lru_cache
 from html import escape
 from pathlib import Path
 
-from aiohttp import WSMsgType, web
+from aiohttp import web
 from aiohttp.web_log import AccessLogger
 
-from .clips import ClipHistory, ClipStore
-from .controls import RateLimit, error_request_id, parse_command
+from .clips import ClipStore, validate_camera
+from .demo import populate_demo_timeline
 from .local_replays import LocalLobby
-from .session import Session
-from .units import parse_roster_query
+from .timeline import TimelineStore, valid_timeline_id
 
 STATIC = Path(__file__).parent / "static"
 BROWSER_ASSETS = frozenset(
     {
         "style.css",
         "app.js",
+        "timeline.js",
         "panels.js",
         "inspector.js",
         "tactical.bundle.js",
@@ -33,6 +29,21 @@ BROWSER_ASSETS = frozenset(
         "clips.js",
     }
 )
+
+
+class RateLimit:
+    def __init__(self, rate=60, burst=90):
+        self.rate, self.burst = rate, burst
+        self.tokens, self.previous = float(burst), time.monotonic()
+
+    def allow(self):
+        now = time.monotonic()
+        self.tokens = min(self.burst, self.tokens + (now - self.previous) * self.rate)
+        self.previous = now
+        if self.tokens < 1:
+            return False
+        self.tokens -= 1
+        return True
 
 
 @lru_cache(maxsize=128)
@@ -46,6 +57,8 @@ def version_assets(page: str):
         if not any(f"{quote}/{name}{quote}" in page for quote in ('"', "'")):
             continue
         path = STATIC / name
+        if not path.is_file():
+            continue
         info = path.stat()
         version = _asset_hash(path, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
         for quote in ('"', "'"):
@@ -56,26 +69,56 @@ def version_assets(page: str):
 
 
 class ReplayAccessLogger(AccessLogger):
-    """Keep routine lobby polling quiet without hiding failed requests."""
+    """Keep routine lobby and manifest polling quiet without hiding failed requests."""
 
     def log(self, request, response, time):
         if (
             request.method == "GET"
-            and request.path == "/lobby/status"
+            and (request.path == "/lobby/status" or request.path.endswith("/manifest"))
             and 200 <= response.status < 300
         ):
             return
         super().log(request, response, time)
 
 
+def _apply_page_metadata(
+    page: str, title: str, description: str, sharing_url: str
+) -> str:
+    safe_title = escape(title, quote=True)
+    safe_desc = escape(description, quote=True)
+    page = re.sub(
+        r"<title>[^<]*</title>", lambda _: f"<title>{safe_title}</title>", page
+    )
+    for fields, value in (
+        ("og:title|twitter:title", safe_title),
+        ("description|og:description|twitter:description", safe_desc),
+    ):
+        page = re.sub(
+            rf'(<meta (?:property|name)="(?:{fields})" content=")[^"]*(">)',
+            lambda match: match[1] + value + match[2],
+            page,
+        )
+    return page.replace("<!-- public-sharing-url -->", sharing_url)
+
+
 def create_app(
-    session: Session | None = None,
     *,
+    store: TimelineStore | None = None,
     lobby=None,
+    runner=None,
+    default_timeline: str | None = None,
     public_origin=None,
-    max_viewers=100,
     clip_dir=None,
 ):
+    if store is None:
+        if lobby is not None:
+            store = lobby.store
+        elif runner is not None:
+            store = runner.store
+        else:
+            store = TimelineStore(None)
+            populate_demo_timeline(store, "demo")
+            default_timeline = default_timeline or "demo"
 
     @web.middleware
     async def security(request, handler):
@@ -93,30 +136,14 @@ def create_app(
     clips = ClipStore(clip_dir or Path("data/clips"))
     clip_lock = asyncio.Lock()
     clip_limiter = RateLimit(rate=0.2, burst=2)
-    scene_sockets = set()
-    lock = asyncio.Lock()
-    controller = None
-    viewers = []
-    pending_viewers = 0
     submissions = RateLimit(rate=2, burst=10)
     rescans = RateLimit(rate=0.5, burst=1)
     refreshing = False
 
-    def current():
-        return lobby.current if lobby else session
-
-    def state_for(owner=None):
-        target = owner["session"] if owner else current()
-        if target is None:
-            return {"state": "idle", "scene_available": False, "lobby": bool(lobby)}
-        value = target.snapshot(selected_tag=owner["selected_tag"] if owner else None)
-        value["is_controller"] = owner is not None and controller is owner
-        value["lobby"] = bool(lobby)
-        if lobby and value.get("error"):
-            value["error"] = (
-                "Replay engine unavailable; see lobby history and private server logs."
-            )
-        return value
+    def active_default_timeline() -> str | None:
+        if runner is not None:
+            return runner.timeline_id
+        return default_timeline
 
     def check_origin(request):
         if request.headers.get("Origin") and request.headers["Origin"] != (
@@ -124,199 +151,135 @@ def create_app(
         ):
             raise web.HTTPForbidden(text="Cross-origin access is disabled")
 
-    async def control(request):
-        nonlocal controller, pending_viewers
-        check_origin(request)
-        requested_match = request.query.get("match")
-        async with lock:
-            if current() is None or (lobby and lobby.phase != "playing"):
-                raise web.HTTPConflict(
-                    text="No replay is currently available; return to the lobby"
-                )
-            if lobby and (requested_match or lobby.active) != lobby.active:
-                raise web.HTTPConflict(
-                    text="That match has finished; return to the lobby"
-                )
-            if len(viewers) + pending_viewers >= max_viewers:
-                raise web.HTTPServiceUnavailable(text="Viewer capacity reached")
-            expected_session = current()
-            expected_match = lobby.active if lobby else None
-            pending_viewers += 1
-        reserved = True
-        ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=10, receive_timeout=45)
-        owner = None
-        stale = False
+    def sharing_tags(path: str) -> str:
+        if not public_origin:
+            return ""
+        url = escape(public_origin.rstrip("/") + path, quote=True)
+        return (
+            f'<meta property="og:url" content="{url}">\n'
+            f'<link rel="canonical" href="{url}">'
+        )
+
+    def serve_gzip(source: bytes | Path, *, immutable: bool) -> web.StreamResponse:
+        headers = {
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+            "Cache-Control": (
+                "public, max-age=31536000, immutable" if immutable else "no-store"
+            ),
+        }
+        if isinstance(source, Path):
+            return web.FileResponse(source, headers=headers)
+        return web.Response(body=source, headers=headers)
+
+    async def status(_):
+        tid = active_default_timeline()
+        meta = store.get(tid) if tid else None
+        return web.json_response(
+            {
+                "mode": "lobby" if lobby else ("single" if runner else "demo"),
+                "lobby": bool(lobby),
+                "timeline_id": tid,
+                "status": meta["status"]
+                if meta
+                else ("error" if runner and runner.error else "starting"),
+                "error": runner.error if runner else None,
+                "timelines": store.list_public(),
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def timeline_manifest(request):
+        tid = request.match_info["timeline_id"]
         try:
-            async with asyncio.timeout(10):
-                await ws.prepare(request)
-            async with lock:
-                pending_viewers -= 1
-                reserved = False
-                if current() is not expected_session or (
-                    lobby
-                    and (lobby.phase != "playing" or lobby.active != expected_match)
-                ):
-                    stale = True
-                else:
-                    owner = {
-                        "ws": ws,
-                        "token": secrets.token_urlsafe(24),
-                        "session": expected_session,
-                        "selected_tag": None,
-                        "scene": None,
-                        "writer": None,
-                    }
-                    viewers.append(owner)
-                    if controller is None:
-                        controller = owner
-        except BaseException:
-            if reserved:
-                async with lock:
-                    pending_viewers -= 1
-            raise
-        if stale:
-            await ws.close(code=4001, message=b"Replay finished; return to lobby")
-            return ws
-        events = asyncio.Queue(maxsize=128)
-        overflow = False
-        writer = None
-        close_args = None
-        recent, seen = deque(), set()
-        limiter = RateLimit()
-
-        def enqueue(result):
-            nonlocal overflow
-            try:
-                events.put_nowait(result)
-            except asyncio.QueueFull:
-                overflow = True
-
-        def completed(future):
-            if not future.cancelled() and not ws.closed:
-                result = future.result()
-                if (
-                    lobby
-                    and owner["session"].state == "error"
-                    and result.get("status") == "error"
-                ):
-                    result = {
-                        **result,
-                        "error": "Replay engine failed; returning to lobby.",
-                    }
-                enqueue(result)
-
-        async def send(message):
-            async with asyncio.timeout(5):
-                await ws.send_json(message)
-
-        async def write():
-            next_state = time.monotonic() + 0.2
-            while not ws.closed:
-                if overflow:
-                    await ws.close(code=1013, message=b"Slow viewer; reconnect")
-                    return
-                try:
-                    async with asyncio.timeout(
-                        max(0.001, next_state - time.monotonic())
-                    ):
-                        event = await events.get()
-                except TimeoutError:
-                    event = None
-                if event is not None:
-                    await send(event)
-                if time.monotonic() >= next_state:
-                    await send({"type": "state", **state_for(owner)})
-                    next_state = time.monotonic() + 0.2
-
-        try:
-            await send(
-                {
-                    "type": "hello",
-                    "token": owner["token"],
-                    "state": state_for(owner),
-                }
+            valid_timeline_id(tid)
+        except FileNotFoundError as exc:
+            raise web.HTTPNotFound(text="Timeline unavailable") from exc
+        meta = store.get(tid)
+        if meta is None:
+            if runner is not None and runner.timeline_id == tid:
+                return web.json_response(
+                    {
+                        "timeline_id": tid,
+                        "status": "error" if runner.error else "starting",
+                        "error": runner.error,
+                        "chunks": [],
+                        "buffered_loops": 0,
+                        "duration_loops": 0,
+                        "lobby": bool(lobby),
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
+            raise web.HTTPNotFound(
+                text="Match timeline unavailable; queue it from the lobby"
             )
-            writer = asyncio.create_task(write())
-            owner["writer"] = writer
-            async for message in ws:
-                if not limiter.allow():
-                    close_args = (1008, b"Control rate exceeded")
-                    break
-                if message.type != WSMsgType.TEXT:
-                    if message.type == WSMsgType.BINARY:
-                        close_args = (1003, b"JSON text commands required")
-                        break
-                    continue
-                request_id = None
-                try:
-                    data = json.loads(message.data)
-                    request_id = error_request_id(data)
-                    command = parse_command(data)
-                    request_id = command.request_id
-                    if request_id in seen:
-                        raise ValueError("Duplicate request id")
-                    recent.append(request_id)
-                    seen.add(request_id)
-                    if len(recent) > 256:
-                        seen.remove(recent.popleft())
-                    target = owner["session"]
-                    if command.kind == "select":
-                        tag = command.values["tag"]
-                        sample = target.slot.sample
-                        if tag is not None and (
-                            not sample
-                            or not sample.units
-                            or sample.units.find(int(tag)) is None
-                        ):
-                            raise ValueError("Unit is not currently reported")
-                        owner["selected_tag"] = tag
-                        enqueue(
-                            {
-                                "type": "result",
-                                "id": request_id,
-                                "status": "applied",
-                                "frame_id": target.slot.count,
-                                "game_loop": sample.game_loop if sample else None,
-                            }
-                        )
-                    else:
-                        if controller is not owner:
-                            raise ValueError(
-                                "Only the current controller can change playback"
-                            )
-                        if command.kind == "end" and not lobby:
-                            raise ValueError("Ending a match requires lobby mode")
-                        target.submit(command).add_done_callback(completed)
-                except (ValueError, TypeError, OverflowError, RecursionError) as exc:
-                    enqueue(
-                        {
-                            "type": "result",
-                            "id": request_id,
-                            "status": "error",
-                            "error": str(exc),
-                        }
-                    )
-        finally:
-            if writer:
-                writer.cancel()
-                with contextlib.suppress(
-                    asyncio.CancelledError, ConnectionError, TimeoutError
-                ):
-                    await writer
-            async with lock:
-                if owner in viewers:
-                    viewers.remove(owner)
-                if controller is owner:
-                    controller = next(
-                        (viewer for viewer in viewers if not viewer["ws"].closed), None
-                    )
-            if owner["scene"]:
-                await owner["scene"].close()
-            if close_args is not None:
-                await ws.close(code=close_args[0], message=close_args[1])
-            else:
-                await ws.close()
-        return ws
+        store.touch(tid)
+        return web.json_response(
+            {**meta, "lobby": bool(lobby)},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def timeline_bootstrap(request):
+        tid = request.match_info["timeline_id"]
+        try:
+            source = store.bootstrap_bytes(tid)
+        except FileNotFoundError as exc:
+            raise web.HTTPNotFound(text="Timeline bootstrap unavailable") from exc
+        store.touch(tid)
+        return serve_gzip(source, immutable=True)
+
+    async def timeline_chunk(request):
+        tid = request.match_info["timeline_id"]
+        raw_index = request.match_info["index"]
+        if not re.fullmatch(r"0|[1-9][0-9]{0,5}", raw_index):
+            raise web.HTTPNotFound(text="Invalid chunk index")
+        index = int(raw_index)
+        try:
+            source = store.chunk_bytes(tid, index)
+        except FileNotFoundError as exc:
+            raise web.HTTPNotFound(text="Timeline chunk unavailable") from exc
+        store.touch(tid)
+        return serve_gzip(source, immutable=True)
+
+    async def watch_page(request):
+        tid = request.match_info.get("timeline_id")
+        if tid is None:
+            if lobby:
+                raise web.HTTPFound("/")
+            return await file(request)
+        try:
+            valid_timeline_id(tid)
+        except FileNotFoundError as exc:
+            raise web.HTTPNotFound(text="Match timeline unavailable") from exc
+        meta = store.get(tid)
+        if meta is None and not (runner is not None and runner.timeline_id == tid):
+            raise web.HTTPNotFound(
+                text="Match timeline unavailable; queue it from the lobby"
+            )
+        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        if meta is not None:
+            replay = meta.get("replay") or {}
+            names = [
+                p.get("name") or "Unknown player"
+                for p in replay.get("participants", [])
+            ]
+            players = " vs ".join(names) or meta.get("label") or "SC2 Replay"
+            map_name = replay.get("map_name") or "SC2 Replay"
+            page = _apply_page_metadata(
+                page,
+                f"{players} · {map_name}",
+                f"Watch {players} on {map_name} with full timeline scrubbing and 3D tactical view.",
+                sharing_tags(f"/watch/{tid}"),
+            )
+        else:
+            page = page.replace(
+                "<!-- public-sharing-url -->", sharing_tags(f"/watch/{tid}")
+            )
+        return web.Response(
+            text=version_assets(page),
+            content_type="text/html",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     async def create_clip(request):
         check_origin(request)
@@ -325,30 +288,27 @@ def create_app(
         try:
             body = await request.json()
             if not isinstance(body, dict) or set(body) != {
-                "token",
+                "timeline_id",
                 "frame_id",
                 "seconds",
                 "camera",
             }:
-                raise ValueError("Expected token, frame_id, seconds and camera")
-            if not isinstance(body["token"], str):
-                raise ValueError("Invalid viewer token")
-            owner = controller
-            if (
-                not owner
-                or owner["ws"].closed
-                or not secrets.compare_digest(body["token"], owner["token"])
-            ):
-                raise web.HTTPForbidden(text="Only the primary viewer can create clips")
-            if owner["session"] is not current():
-                raise web.HTTPConflict(text="Replay has changed")
+                raise ValueError("Expected timeline_id, frame_id, seconds and camera")
+            tid = body["timeline_id"]
+            if not isinstance(tid, str):
+                raise ValueError("Invalid timeline_id")
+            try:
+                valid_timeline_id(tid)
+            except FileNotFoundError as exc:
+                raise ValueError("Invalid timeline_id") from exc
             if type(body["seconds"]) is not int or body["seconds"] not in (10, 15, 30):
                 raise ValueError("Clip length must be 10, 15 or 30 seconds")
-            if type(body["frame_id"]) is not int:
+            if type(body["frame_id"]) is not int or body["frame_id"] < 1:
                 raise ValueError("Invalid capture")
-            selection = owner["session"].clip_history.select(
-                owner["session"], body["frame_id"], body["seconds"], body["camera"]
-            )
+            camera = validate_camera(body["camera"])
+            meta = store.get(tid)
+            if meta is None or not meta["chunks"]:
+                raise ValueError("Timeline is unavailable")
             if clip_lock.locked() or not clip_limiter.allow():
                 raise web.HTTPTooManyRequests(
                     text="Wait a moment before creating another clip"
@@ -356,13 +316,15 @@ def create_app(
         except (ValueError, TypeError, RecursionError) as exc:
             raise web.HTTPBadRequest(text=str(exc)) from exc
 
-        def build_and_save():
-            package = ClipHistory.build_package(*selection)
+        def slice_and_save():
+            package = store.slice_clip(tid, body["frame_id"], body["seconds"], camera)
             return clips.save(package)
 
         async with clip_lock:
             try:
-                result = await asyncio.to_thread(build_and_save)
+                result = await asyncio.to_thread(slice_and_save)
+            except ValueError as exc:
+                raise web.HTTPBadRequest(text=str(exc)) from exc
             except OSError as exc:
                 raise web.HTTPServiceUnavailable(text="Could not save clip") from exc
         return web.json_response(
@@ -399,190 +361,26 @@ def create_app(
         except (ValueError, OSError) as exc:
             raise web.HTTPServiceUnavailable(text="Clip is unreadable") from exc
         page = (STATIC / "index.html").read_text(encoding="utf-8")
-        title = escape(metadata["title"], quote=True)
-        description = escape(metadata["description"], quote=True)
-        page = re.sub(
-            r"<title>[^<]*</title>", lambda _: f"<title>{title}</title>", page
+        page = _apply_page_metadata(
+            page,
+            metadata["title"],
+            metadata["description"],
+            sharing_tags(request.path),
         )
-        for fields, value in (
-            ("og:title|twitter:title", title),
-            ("description|og:description|twitter:description", description),
-        ):
-            page = re.sub(
-                rf'(<meta (?:property|name)="(?:{fields})" content=")[^"]*(">)',
-                lambda match: match[1] + value + match[2],
-                page,
-            )
-        sharing_url = ""
-        if public_origin:
-            url = escape(public_origin.rstrip("/") + request.path, quote=True)
-            sharing_url = (
-                f'<meta property="og:url" content="{url}">\n'
-                f'<link rel="canonical" href="{url}">'
-            )
-        page = page.replace("<!-- public-sharing-url -->", sharing_url)
         return web.Response(
             text=version_assets(page),
             content_type="text/html",
             headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"},
         )
 
-    async def status(_):
-        return web.json_response(state_for(), headers={"Cache-Control": "no-store"})
-
-    async def units(request):
-        try:
-            filters = parse_roster_query(request.query)
-        except ValueError as exc:
-            raise web.HTTPBadRequest(text=str(exc)) from exc
-        if current() is None:
-            raise web.HTTPConflict(text="No active replay")
-        return web.json_response(
-            current().unit_roster(**filters), headers={"Cache-Control": "no-store"}
-        )
-
-    async def terrain(_):
-        target = current()
-        value = target.terrain if target else None
-        if value is None:
-            raise web.HTTPNotFound(text="Tactical terrain unavailable")
-        return web.json_response(
-            {"session_id": target.session_id, **value.public()},
-            headers={"Cache-Control": "no-store"},
-        )
-
-    async def scene_stream(request):
-        check_origin(request)
-        if not viewers:
-            raise web.HTTPForbidden(
-                text="Connect a viewer before opening a scene stream"
-            )
-        if len(scene_sockets) >= max_viewers * 2:
-            raise web.HTTPConflict(text="Tactical stream capacity reached")
-        ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=10, compress=True)
-        scene_sockets.add(ws)
-        writer = None
-        try:
-            await ws.prepare(request)
-            async with asyncio.timeout(5):
-                auth = await ws.receive_json()
-            owner = next(
-                (
-                    viewer
-                    for viewer in viewers
-                    if isinstance(auth, dict)
-                    and secrets.compare_digest(
-                        str(auth.get("token", "")), viewer["token"]
-                    )
-                ),
-                None,
-            )
-            if (
-                owner is None
-                or owner["ws"].closed
-                or (owner["scene"] and not owner["scene"].closed)
-            ):
-                await ws.close(
-                    code=1008, message=b"Invalid viewer token or duplicate scene"
-                )
-                return ws
-            owner["scene"] = ws
-            target = owner["session"]
-
-            async def write_scene():
-                last_frame, last_maps, last_state, sequence = -1, None, None, 0
-                while not ws.closed and owner in viewers and not owner["ws"].closed:
-                    sample = target.slot.sample
-                    state_key = (
-                        target.state,
-                        target.playback.paused,
-                        target.playback.speed,
-                        owner["selected_tag"],
-                        controller is owner,
-                    )
-                    if (
-                        sample
-                        and sample.scene
-                        and (target.slot.count != last_frame or state_key != last_state)
-                    ):
-                        sequence += 1
-                        packet = {
-                            "sequence": sequence,
-                            "type": "scene",
-                            "session_id": target.session_id,
-                            "frame_id": target.slot.count,
-                            "game_loop": sample.game_loop,
-                            **sample.scene.public(last_maps),
-                            "state": state_for(owner),
-                        }
-                        async with asyncio.timeout(5):
-                            await ws.send_json(packet)
-                        last_frame = packet["frame_id"]
-                        last_state = state_key
-                        last_maps = (sample.scene.visibility, sample.scene.creep)
-                    await asyncio.sleep(1 / 15)
-                await ws.close()
-
-            writer = asyncio.create_task(write_scene())
-            async for message in ws:
-                if message.type in {WSMsgType.TEXT, WSMsgType.BINARY}:
-                    await ws.close(code=1008, message=b"Scene stream is read-only")
-                    break
-        except (TimeoutError, ValueError, TypeError, ConnectionError):
-            await ws.close()
-        finally:
-            if writer:
-                writer.cancel()
-                with contextlib.suppress(
-                    asyncio.CancelledError, ConnectionError, TimeoutError
-                ):
-                    await writer
-            scene_sockets.discard(ws)
-            await ws.close()
-        return ws
-
-    async def shutdown(_):
-        if lobby:
-            lobby.stopping = True
-        await asyncio.gather(*(ws.close(code=1001) for ws in list(scene_sockets)))
-        await asyncio.gather(
-            *(
-                viewer["ws"].close(code=1001, message=b"Server stopping")
-                for viewer in list(viewers)
-            )
-        )
-
-    async def match_finished():
-        nonlocal controller
-        async with lock:
-            departing = list(viewers)
-            viewers.clear()
-            controller = None
-
-        async def leave(viewer):
-            writer = viewer.get("writer")
-            if writer:
-                writer.cancel()
-                with contextlib.suppress(
-                    asyncio.CancelledError, ConnectionError, TimeoutError
-                ):
-                    await writer
-            with contextlib.suppress(ConnectionError, TimeoutError, RuntimeError):
-                async with asyncio.timeout(5):
-                    await viewer["ws"].send_json({"type": "match_end"})
-                    await viewer["ws"].close(
-                        code=4001, message=b"Replay finished; return to lobby"
-                    )
-
-        await asyncio.gather(*(leave(viewer) for viewer in departing))
-
     async def lobby_state(_):
         if not lobby:
             return web.json_response(
-                {"enabled": False}, headers={"Cache-Control": "no-store"}
+                {"enabled": False, "timeline_id": active_default_timeline()},
+                headers={"Cache-Control": "no-store"},
             )
         return web.json_response(
-            {"enabled": True, **lobby.public(), "viewers": len(viewers)},
+            {"enabled": True, **lobby.public()},
             headers={"Cache-Control": "no-store"},
         )
 
@@ -635,14 +433,14 @@ def create_app(
 
     async def lifespan(_):
         await asyncio.to_thread(clips.backfill_metadata)
-        resource = lobby or session
-        if lobby:
-            lobby.finished = match_finished
-        await resource.start()
+        resource = lobby or runner
+        if resource is not None:
+            await resource.start()
         try:
             yield
         finally:
-            await resource.close()
+            if resource is not None:
+                await resource.close()
 
     async def file(request):
         name = request.match_info.get("name", "index.html")
@@ -655,6 +453,7 @@ def create_app(
             "lobby.html",
             "lobby.js",
             "clips.js",
+            "timeline.js",
             "app.js",
             "panels.js",
             "inspector.js",
@@ -668,19 +467,10 @@ def create_app(
             raise web.HTTPNotFound()
         if name in {"index.html", "lobby.html"}:
             page = (STATIC / name).read_text(encoding="utf-8")
-            sharing_url = ""
-            if public_origin:
-                # Use configured deployment identity, never Host/forwarded headers
-                # or query strings (which can contain private connection details).
-                path = "/watch" if lobby and name == "index.html" else "/"
-                url = escape(public_origin.rstrip("/") + path, quote=True)
-                sharing_url = (
-                    f'<meta property="og:url" content="{url}">\n'
-                    f'<link rel="canonical" href="{url}">'
-                )
+            path = "/watch" if lobby and name == "index.html" else "/"
             return web.Response(
                 text=version_assets(
-                    page.replace("<!-- public-sharing-url -->", sharing_url)
+                    page.replace("<!-- public-sharing-url -->", sharing_tags(path))
                 ),
                 content_type="text/html",
                 headers={"Cache-Control": "no-cache"},
@@ -688,19 +478,18 @@ def create_app(
         return web.FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
 
     app.cleanup_ctx.append(lifespan)
-    app.on_shutdown.append(shutdown)
     app.router.add_get("/lobby/status", lobby_state)
     app.router.add_post("/lobby/queue", queue_match)
     app.router.add_post("/lobby/refresh", refresh_replays)
+    app.router.add_get("/timelines/{timeline_id}/manifest", timeline_manifest)
+    app.router.add_get("/timelines/{timeline_id}/bootstrap", timeline_bootstrap)
+    app.router.add_get("/timelines/{timeline_id}/chunks/{index}", timeline_chunk)
     app.router.add_post("/clips", create_clip)
     app.router.add_get("/clips/{clip_id}/data", clip_data)
     app.router.add_get("/clips/{clip_id}", clip_page)
-    app.router.add_get("/watch", file)
-    app.router.add_get("/control", control)
+    app.router.add_get("/watch/{timeline_id}", watch_page)
+    app.router.add_get("/watch", watch_page)
     app.router.add_get("/status", status)
-    app.router.add_get("/units", units)
-    app.router.add_get("/terrain.json", terrain)
-    app.router.add_get("/scene", scene_stream)
     app.router.add_get("/", file)
     app.router.add_get("/{name}", file)
     return app

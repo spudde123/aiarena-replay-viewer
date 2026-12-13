@@ -1,4 +1,4 @@
-"""One bounded public queue and one replay lifecycle, independent of browsers."""
+"""One bounded public bake queue and single SC2 engine, backed by an LRU timeline library."""
 
 import asyncio
 import contextlib
@@ -6,8 +6,10 @@ import logging
 import re
 import secrets
 from collections import deque
+from pathlib import Path
 
-from .controls import Command
+from .baker import DEFAULT_BAKE_STEP, BakeJob
+from .timeline import TimelineStore, arena_timeline_id
 
 log = logging.getLogger(__name__)
 
@@ -24,11 +26,15 @@ class Lobby:
     def __init__(
         self,
         arena,
-        session_factory,
-        secret_word,
+        adapter_factory,
+        store: TimelineStore,
+        secret_word: str,
         *,
-        end_match_secret_word="",
+        end_match_secret_word: str = "",
         id_validator=match_id,
+        step: int = DEFAULT_BAKE_STEP,
+        player: int = 0,
+        bake_timeout: float = 300,
     ):
         end_match_secret_word = end_match_secret_word.strip()
         if end_match_secret_word and (
@@ -39,19 +45,23 @@ class Lobby:
             raise ValueError(
                 "End-match secret must be nonnumeric and distinct, at most 512 characters"
             )
-        self.arena, self.session_factory = arena, session_factory
+        self.arena = arena
+        self.adapter_factory = adapter_factory
+        self.store = store
         self.id_validator = id_validator
         self.secret_word = secret_word
         self.end_match_secret_word = end_match_secret_word
-        self.ending_session = None
-        self.queue = deque()
-        self.active = None
-        self.current = None
+        self.step = step
+        self.player = player
+        self.bake_timeout = bake_timeout
+        self.queue: deque[str] = deque()
+        self.active: str | None = None
+        self.active_timeline_id: str | None = None
+        self.current_job: BakeJob | None = None
         self.phase = "idle"
-        self.history = deque(maxlen=10)
+        self.history: deque[dict] = deque(maxlen=10)
         self.wake = asyncio.Event()
-        self.task = None
-        self.finished = None
+        self.task: asyncio.Task | None = None
         self.stopping = False
 
     @staticmethod
@@ -72,6 +82,15 @@ class Lobby:
     def is_admin_request(self, value):
         return self.is_clear_request(value) or self.is_end_request(value)
 
+    def _timeline_id_for(self, match_key: str, path: Path) -> str:
+        return arena_timeline_id(match_key, self.step, self.player)
+
+    def _label_for(self, match_key: str, path: Path) -> str:
+        return f"Match #{match_key}"
+
+    def _source_name(self) -> str:
+        return "arena"
+
     def request(self, value):
         if self.stopping:
             raise ValueError("Server is stopping")
@@ -83,20 +102,29 @@ class Lobby:
             self.queue.clear()
             return {"status": "cleared", "count": count}
         if self.is_end_request(value):
-            session = self.current
-            if self.phase != "playing" or session is None:
-                raise ValueError("No playing match to end")
-            if self.ending_session is not session and not session.end_requested:
-                session.submit(Command("admin-end", "end", {"reason": "admin"}))
-                self.ending_session = session
+            job = self.current_job
+            if self.phase != "baking" or job is None:
+                raise ValueError("No active replay bake to cancel")
+            if not job.cancelled:
+                job.cancelled = True
+                asyncio.create_task(job.cancel())
             return {"status": "ending", "match_id": self.active}
         value = self.id_validator(value)
         if self.phase == "error":
             raise ValueError(
                 "Replay engine cleanup failed; an operator must restart the service"
             )
+        existing = self.store.find_by_match(value, step=self.step, player=self.player)
+        if existing is not None:
+            self.store.touch(existing["timeline_id"])
+            return {
+                "status": existing["status"],
+                "match_id": value,
+                "timeline_id": existing["timeline_id"],
+                "url": f"/watch/{existing['timeline_id']}",
+            }
         if value == self.active or value in self.queue:
-            raise ValueError("That match is already queued or playing")
+            raise ValueError("That match is already queued or baking")
         if len(self.queue) >= 5:
             raise ValueError("The waiting queue is full (maximum 5)")
         # No await between validation and admission: atomic on the event loop.
@@ -105,28 +133,46 @@ class Lobby:
         return {"status": "queued", "match_id": value}
 
     def public(self):
+        active_meta = (
+            self.store.get(self.active_timeline_id) if self.active_timeline_id else None
+        )
+        progress = None
+        if active_meta is not None:
+            progress = {
+                "buffered_loops": active_meta["buffered_loops"],
+                "duration_loops": active_meta["duration_loops"],
+                "chunks": len(active_meta["chunks"]),
+            }
         return {
             "phase": self.phase,
             "active": self.active,
-            "joinable": bool(self.current and self.phase == "playing"),
+            "active_timeline_id": self.active_timeline_id,
+            "active_url": (
+                f"/watch/{self.active_timeline_id}"
+                if active_meta and len(active_meta["chunks"]) > 0
+                else None
+            ),
+            "progress": progress,
             "queue": list(self.queue),
             "capacity": 5,
             "history": list(self.history),
+            "timelines": self.store.list_public(),
         }
 
     async def start(self):
+        await asyncio.to_thread(self.store.scan)
         await self.arena.start()
-        self.task = asyncio.create_task(self.run(), name="match-queue")
+        self.task = asyncio.create_task(self.run(), name="bake-queue")
 
     async def close(self):
         self.stopping = True
         try:
+            if self.current_job:
+                await self.current_job.cancel()
             if self.task:
                 self.task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await self.task
-            if self.current:
-                await self.current.close()
         finally:
             await self.arena.close()
 
@@ -137,62 +183,76 @@ class Lobby:
                 await self.wake.wait()
                 continue
             self.active = self.queue.popleft()
+            self.active_timeline_id = None
             self.phase = "loading"
-            session = None
-            outcome = {"match_id": self.active}
+            job: BakeJob | None = None
+            outcome: dict = {"match_id": self.active}
+            cleanup_failed = False
             try:
                 async with asyncio.timeout(120):
                     path = await self.arena.resolve(self.active)
-                session = self.session_factory(path, self.active)
-                self.current = session
-                async with asyncio.timeout(180):
-                    await session.start()
-                self.phase = "playing"
-                while session.state not in {"ended", "error", "closed"}:
-                    await asyncio.sleep(0.1)
-                if session.state == "error":
-                    raise RuntimeError("Replay engine failed")
-                outcome["status"] = "stopped" if session.end_requested else "finished"
-                if session.end_reason in {"admin", "duration_limit"}:
-                    outcome["reason"] = session.end_reason
+                tid = await asyncio.to_thread(self._timeline_id_for, self.active, path)
+                existing = self.store.get(tid)
+                if existing is not None and existing["status"] == "ready":
+                    self.store.touch(tid)
+                    outcome.update(
+                        status="finished",
+                        timeline_id=tid,
+                        url=f"/watch/{tid}",
+                    )
+                else:
+                    self.active_timeline_id = tid
+                    adapter = self.adapter_factory(path, self.active)
+                    job = BakeJob(
+                        adapter,
+                        self.store,
+                        tid,
+                        match_id=self.active,
+                        label=self._label_for(self.active, path),
+                        source=self._source_name(),
+                        step=self.step,
+                        player=self.player,
+                        timeout=self.bake_timeout,
+                    )
+                    self.current_job = job
+                    self.phase = "baking"
+                    await job.start()
+                    outcome.update(
+                        status="finished",
+                        timeline_id=tid,
+                        url=f"/watch/{tid}",
+                    )
             except asyncio.CancelledError:
-                raise
+                if self.stopping:
+                    raise
+                outcome.update(status="stopped", reason="admin")
             except Exception as exc:
-                log.warning("Match %s failed (%s)", self.active, type(exc).__name__)
+                log.warning("Bake %s failed (%s)", self.active, type(exc).__name__)
                 outcome.update(
                     status="error",
                     error=str(exc)
                     if isinstance(exc, ValueError)
-                    else "Replay could not run. Check the server's SC2 build, map/data installation and engine log.",
+                    else "Replay could not be baked. Check the server's SC2 build, map/data installation and engine log.",
                 )
             finally:
                 self.phase = "closing"
-                self.ending_session = None
-                cleanup_failed = False
-                try:
-                    if session:
-                        await session.close()
-                        if session.cleanup_failed:
-                            raise RuntimeError("Owned engine cleanup failed")
-                except Exception:
+                if job is not None and job.task is not None and not job.task.done():
+                    with contextlib.suppress(Exception):
+                        await job.cancel()
+                if job is not None and job.cleanup_failed:
                     cleanup_failed = True
-                    log.exception("Owned replay cleanup failed; stopping queue")
+                    log.error("Owned replay cleanup failed; halting bake queue")
                     outcome.update(
                         status="error",
                         error="Engine cleanup failed; operator restart required.",
                     )
-                finally:
-                    if self.finished:
-                        try:
-                            await self.finished()
-                        except Exception:
-                            log.exception("Could not notify departing viewers")
-                    if cleanup_failed:
-                        self.phase = "error"
-                    else:
-                        self.current = None
-                        self.active = None
-                        self.phase = "idle"
+                self.current_job = None
+                if cleanup_failed:
+                    self.phase = "error"
+                else:
+                    self.active = None
+                    self.active_timeline_id = None
+                    self.phase = "idle"
             self.history.appendleft(outcome)
             if cleanup_failed:
                 return  # Never launch a second engine if the first could still be alive.

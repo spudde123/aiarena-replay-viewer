@@ -1,4 +1,4 @@
-"""Shared StarCraft II replay viewer: AI Arena, local replays, or a synthetic demo."""
+"""StarCraft II replay viewer: progressive chunked VOD over AI Arena, local files, or demo."""
 
 import argparse
 import logging
@@ -11,20 +11,24 @@ from aiohttp import web
 from dotenv import load_dotenv
 
 from .arena import DEFAULT_CACHE_MB, ArenaClient
+from .baker import BAKE_STEPS, DEFAULT_BAKE_STEP, SingleMatchRunner
+from .demo import populate_demo_timeline
 from .lobby import Lobby
 from .local_replays import LocalLobby, LocalReplays
 from .sc2_adapter import SC2Adapter
 from .server import ReplayAccessLogger, create_app
-from .session import Session
+from .timeline import DEFAULT_TIMELINE_CACHE_MB, TimelineStore
+
+MAX_ENGINE_LOGS = 50
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", title="commands")
     descriptions = {
-        "arena": "Shared AI Arena lobby with replay cache and waiting queue",
-        "local": "Play a local replay file, or choose files from a folder lobby",
-        "demo": "Synthetic scene; no SC2 installation or replay required",
+        "arena": "Shared AI Arena bake queue and cached match library",
+        "local": "Bake a local replay file, or browse/bake files from a folder lobby",
+        "demo": "Synthetic multi-chunk demo; no SC2 installation or replay required",
     }
     for name, description in descriptions.items():
         command = commands.add_parser(name, help=description, description=description)
@@ -36,17 +40,11 @@ def build_parser() -> argparse.ArgumentParser:
             "--host", default="127.0.0.1", help="Listening address (default: 127.0.0.1)"
         )
         command.add_argument(
-            "--port", type=int, default=8080, help="HTTP/WebSocket port (default: 8080)"
+            "--port", type=int, default=8080, help="HTTP port (default: 8080)"
         )
         command.add_argument(
             "--public-origin",
             help="External origin behind a reverse proxy, without a trailing slash",
-        )
-        command.add_argument(
-            "--max-viewers",
-            type=int,
-            default=100,
-            help="Maximum simultaneous viewers, 1..1000 (default: 100)",
         )
         if name == "demo":
             continue
@@ -60,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
             "--data-dir",
             type=Path,
             default=Path("data"),
-            help="Engine logs and, for arena, replay cache (default: data)",
+            help="Baked timelines, clips, logs and arena replay cache (default: data)",
         )
         command.add_argument(
             "--map", dest="map_path", type=Path, help="Optional local map override"
@@ -72,34 +70,31 @@ def build_parser() -> argparse.ArgumentParser:
             help="0 = all-player observer; positive IDs restrict reported units (default: 0)",
         )
         command.add_argument(
-            "--fps",
+            "--bake-step",
             type=int,
-            default=25,
-            help="Raw capture/control tick rate, 1..60 (default: 25)",
+            default=DEFAULT_BAKE_STEP,
+            help="Game loops between baked captures: 1, 2, 4, 8, or 16 (default: 8)",
         )
         command.add_argument(
-            "--pause-timeout-seconds",
+            "--timeline-cache-mb",
             type=int,
-            default=120,
-            help="Resume at 1x after this continuous pause (default: 120)",
+            default=DEFAULT_TIMELINE_CACHE_MB,
+            help="LRU disk cache threshold for baked timelines in decimal MB (default: 500)",
         )
         command.add_argument(
-            "--max-match-seconds",
+            "--bake-timeout-seconds",
             type=int,
-            default=3600,
-            help="Wall-clock playback limit, including pauses (default: 3600)",
+            default=300,
+            help="Wall-clock timeout for baking one replay (default: 300)",
         )
         if name == "arena":
             command.add_argument(
                 "--replay-cache-mb",
                 type=int,
                 default=DEFAULT_CACHE_MB,
-                help="Decimal-MB pruning threshold, not a hard quota (default: 200)",
+                help="Decimal-MB pruning threshold for raw .SC2Replay files (default: 200)",
             )
     return parser
-
-
-MAX_ENGINE_LOGS = 50
 
 
 def _prune_logs(log_dir: Path, keep: int = MAX_ENGINE_LOGS) -> None:
@@ -127,8 +122,6 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     if not 1 <= args.port <= 65535:
         parser.error("--port must be 1..65535")
-    if not 1 <= args.max_viewers <= 1000:
-        parser.error("--max-viewers must be 1..1000")
     if args.public_origin:
         from urllib.parse import urlsplit
 
@@ -155,10 +148,14 @@ def main(argv: Sequence[str] | None = None) -> None:
     path = None
     secret = end_secret = ""
     if args.command != "demo":
-        if not 1 <= args.fps <= 60 or not 0 <= args.player <= 16:
-            parser.error("fps must be 1..60 and player 0..16")
-        if args.pause_timeout_seconds <= 0 or args.max_match_seconds <= 0:
-            parser.error("Playback time limits must be positive seconds")
+        if args.bake_step not in BAKE_STEPS:
+            parser.error("--bake-step must be one of 1, 2, 4, 8, 16")
+        if not 0 <= args.player <= 16:
+            parser.error("--player must be 0..16")
+        if args.timeline_cache_mb <= 0:
+            parser.error("--timeline-cache-mb must be positive")
+        if args.bake_timeout_seconds <= 0:
+            parser.error("--bake-timeout-seconds must be positive")
         if not args.sc2:
             parser.error(f"{args.command} requires --sc2 (or SC2PATH)")
     if args.command == "arena":
@@ -195,30 +192,33 @@ def main(argv: Sequence[str] | None = None) -> None:
         else:
             logger.remove()
             logger.add(lambda message: print(message, end=""), level="WARNING")
+
     lobby = None
-    session = None
+    runner = None
+    default_timeline = None
     clip_dir = None
     if args.command == "demo":
-        session = Session()
+        store = TimelineStore(None)
+        populate_demo_timeline(store, "demo")
+        default_timeline = "demo"
     else:
         directory = args.data_dir.expanduser().resolve()
         clip_dir = directory / "clips"
         log_dir = directory / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
+        store = TimelineStore(
+            directory / "timelines",
+            cache_limit_bytes=args.timeline_cache_mb * 1_000_000,
+        )
 
-        def factory(path: Path, replay_id: str) -> Session:
+        def adapter_factory(replay_path: Path, replay_id: str) -> SC2Adapter:
             _prune_logs(log_dir)
-            return Session(
-                fps=args.fps,
-                pause_timeout=args.pause_timeout_seconds,
-                max_duration=args.max_match_seconds,
-                adapter=SC2Adapter(
-                    args.sc2,
-                    path,
-                    player=args.player,
-                    map_path=args.map_path,
-                    engine_log=log_dir / f"{replay_id}.log",
-                ),
+            return SC2Adapter(
+                args.sc2,
+                replay_path,
+                player=args.player,
+                map_path=args.map_path,
+                engine_log=log_dir / f"{replay_id}.log",
             )
 
         if args.command == "arena":
@@ -228,21 +228,40 @@ def main(argv: Sequence[str] | None = None) -> None:
                     os.environ.get("AI_ARENA_TOKEN", ""),
                     cache_limit_bytes=args.replay_cache_mb * 1_000_000,
                 ),
-                factory,
+                adapter_factory,
+                store,
                 secret,
                 end_match_secret_word=end_secret,
+                step=args.bake_step,
+                player=args.player,
+                bake_timeout=args.bake_timeout_seconds,
             )
         elif catalog is not None:
-            lobby = LocalLobby(catalog, factory)
+            lobby = LocalLobby(
+                catalog,
+                adapter_factory,
+                store,
+                step=args.bake_step,
+                player=args.player,
+                bake_timeout=args.bake_timeout_seconds,
+            )
         else:
             assert path is not None
-            session = factory(path, "local")
+            runner = SingleMatchRunner(
+                path,
+                adapter_factory,
+                store,
+                step=args.bake_step,
+                player=args.player,
+                bake_timeout=args.bake_timeout_seconds,
+            )
     web.run_app(
         create_app(
-            session,
+            store=store,
             lobby=lobby,
+            runner=runner,
+            default_timeline=default_timeline,
             public_origin=args.public_origin,
-            max_viewers=args.max_viewers,
             clip_dir=clip_dir,
         ),
         host=args.host,

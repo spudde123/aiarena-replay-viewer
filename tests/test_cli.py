@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from sc2_remote_viewer import cli
+from sc2_remote_viewer.baker import SingleMatchRunner
 from sc2_remote_viewer.lobby import Lobby
 from sc2_remote_viewer.local_replays import LocalLobby
 
@@ -21,10 +22,9 @@ def launch(monkeypatch):
         adapters.append((args, kwargs))
         return object()
 
-    def app(session, **kwargs):
-        value = (session, kwargs)
-        apps.append(value)
-        return value
+    def app(**kwargs):
+        apps.append(kwargs)
+        return kwargs
 
     monkeypatch.setattr(cli, "SC2Adapter", adapter)
     monkeypatch.setattr(cli, "create_app", app)
@@ -45,11 +45,12 @@ def test_deployment_service_command_uses_valid_cli_options():
         DATA="/var/lib/viewer",
         PORT="8095",
         ORIGIN="https://watch.example",
-        VIEWERS="8",
+        TIMELINE_CACHE_MB="500",
+        BAKE_STEP="8",
     )
     args = cli.build_parser().parse_args(shlex.split(command)[1:])
     assert args.command == "arena" and args.sc2 == Path("/opt/StarCraftII")
-    assert args.port == 8095 and args.max_viewers == 8
+    assert args.port == 8095 and args.timeline_cache_mb == 500 and args.bake_step == 8
 
 
 def test_no_arguments_show_help_without_starting_anything(launch, capsys):
@@ -68,6 +69,8 @@ def test_help_is_available_without_sc2_or_secrets(launch, capsys, command):
     if command:
         assert ("--sc2" in output) == (command != "demo")
         assert ("--data-dir" in output) == (command != "demo")
+        assert ("--bake-step" in output) == (command != "demo")
+        assert ("--timeline-cache-mb" in output) == (command != "demo")
         assert ("--replay-cache-mb" in output) == (command == "arena")
     assert not launch.apps
 
@@ -80,20 +83,17 @@ def test_demo_only_needs_common_web_options(launch):
             "0.0.0.0",
             "--port",
             "8099",
-            "--max-viewers",
-            "7",
             "--public-origin",
             "https://watch.example",
         ]
     )
-    session, options = launch.apps[0]
-    assert session.adapter is None and options["lobby"] is None
+    options = launch.apps[0]
+    assert options["lobby"] is None and options["runner"] is None
+    assert options["default_timeline"] == "demo"
+    assert options["store"].get("demo")["status"] == "ready"
     assert options["clip_dir"] is None
     assert not launch.adapters
-    assert (
-        options["max_viewers"] == 7
-        and options["public_origin"] == "https://watch.example"
-    )
+    assert options["public_origin"] == "https://watch.example"
     assert launch.runs[0]["host"] == "0.0.0.0" and launch.runs[0]["port"] == 8099
 
 
@@ -112,36 +112,36 @@ def test_local_path_selects_file_or_folder_without_arena_credentials(
             str(path),
             "--data-dir",
             str(data),
-            "--fps",
-            "40",
+            "--bake-step",
+            "4",
             "--player",
             "2",
             "--map",
             "/map.SC2Map",
-            "--pause-timeout-seconds",
-            "60",
-            "--max-match-seconds",
-            "600",
+            "--timeline-cache-mb",
+            "250",
+            "--bake-timeout-seconds",
+            "120",
         ]
     )
-    session, options = launch.apps[0]
+    options = launch.apps[0]
     assert options["clip_dir"] == data.resolve() / "clips"
+    assert options["store"].root == data.resolve() / "timelines"
+    assert options["store"].cache_limit_bytes == 250_000_000
     if folder:
         manager = options["lobby"]
-        assert session is None and isinstance(manager, LocalLobby)
-        assert not launch.adapters  # Listing files does not start an engine.
-        assert not manager.secret_word and not manager.end_match_secret_word
+        assert options["runner"] is None and isinstance(manager, LocalLobby)
+        assert not launch.adapters
+        assert manager.step == 4 and manager.bake_timeout == 120
         assert [entry["name"] for entry in manager.public()["replays"]] == [file.name]
-        session = manager.session_factory(file, "catalog-id")
+        manager.adapter_factory(file, "catalog-id")
         expected_log = data / "logs/catalog-id.log"
     else:
-        assert options["lobby"] is None and session.adapter is not None
+        runner = options["runner"]
+        assert options["lobby"] is None and isinstance(runner, SingleMatchRunner)
+        assert runner.step == 4 and runner.bake_timeout == 120
+        runner.adapter_factory(file, "local")
         expected_log = data / "logs/local.log"
-    assert (
-        session.fps == 40
-        and session.pause_timeout == 60
-        and session.max_duration == 600
-    )
     assert launch.adapters == [
         (
             (Path("/unused"), file),
@@ -161,11 +161,11 @@ def test_local_detects_directory_even_with_replay_extension(tmp_path, launch):
     cli.main(
         ["local", str(folder), "--sc2", "/unused", "--data-dir", str(tmp_path / "data")]
     )
-    assert isinstance(launch.apps[0][1]["lobby"], LocalLobby)
+    assert isinstance(launch.apps[0]["lobby"], LocalLobby)
     assert not launch.adapters
 
 
-def test_arena_uses_cache_settings_secrets_and_lazy_session_factory(
+def test_arena_uses_cache_settings_secrets_and_lazy_adapter_factory(
     tmp_path, monkeypatch, launch
 ):
     monkeypatch.setenv("SECRET_WORD", "clear-word")
@@ -180,25 +180,28 @@ def test_arena_uses_cache_settings_secrets_and_lazy_session_factory(
             str(tmp_path),
             "--replay-cache-mb",
             "123",
+            "--timeline-cache-mb",
+            "600",
+            "--bake-step",
+            "4",
         ]
     )
-    session, options = launch.apps[0]
+    options = launch.apps[0]
     manager = options["lobby"]
-    assert (
-        session is None
-        and isinstance(manager, Lobby)
-        and not isinstance(manager, LocalLobby)
-    )
+    assert isinstance(manager, Lobby) and not isinstance(manager, LocalLobby)
     assert not launch.adapters
     assert (
         manager.secret_word == "clear-word"
         and manager.end_match_secret_word == "end-word"
     )
+    assert manager.step == 4
     assert manager.arena.token == "private-token"
     assert manager.arena.directory == tmp_path / "replays"
+    assert options["store"].root == tmp_path.resolve() / "timelines"
+    assert options["store"].cache_limit_bytes == 600_000_000
     assert options["clip_dir"] == tmp_path.resolve() / "clips"
     assert manager.arena.cache_limit_bytes == 123_000_000
-    manager.session_factory(tmp_path / "123.SC2Replay", "123")
+    manager.adapter_factory(tmp_path / "123.SC2Replay", "123")
     assert launch.adapters[0][1]["engine_log"] == tmp_path / "logs/123.log"
 
 
@@ -234,7 +237,7 @@ def test_local_rejects_missing_path_before_creating_data(tmp_path, launch, capsy
         ["local"],
         ["demo", "--sc2", "/unused"],
         ["demo", "--data-dir", "data"],
-        ["demo", "--fps", "25"],
+        ["demo", "--bake-step", "8"],
         ["local", ".", "--replay-cache-mb", "200"],
         ["arena", "unexpected.SC2Replay"],
     ],
@@ -249,15 +252,14 @@ def test_missing_paths_and_mode_specific_options_are_rejected(launch, args):
     "flag,values,error",
     [
         ("--port", ["0", "65536", "-1"], "--port must be"),
-        ("--max-viewers", ["0", "1001"], "--max-viewers must be"),
-        ("--fps", ["0", "61"], "fps must be"),
-        ("--player", ["-1", "17"], "player 0..16"),
+        ("--bake-step", ["0", "3", "32"], "--bake-step must be"),
+        ("--player", ["-1", "17"], "--player must be"),
+        ("--timeline-cache-mb", ["0", "-1"], "--timeline-cache-mb must be positive"),
         (
-            "--pause-timeout-seconds",
+            "--bake-timeout-seconds",
             ["0", "-1"],
-            "Playback time limits must be positive",
+            "--bake-timeout-seconds must be positive",
         ),
-        ("--max-match-seconds", ["0", "-1"], "Playback time limits must be positive"),
         ("--replay-cache-mb", ["0", "-1"], "--replay-cache-mb must be positive"),
         (
             "--public-origin",
@@ -285,8 +287,9 @@ def test_option_bounds_remain_enforced(launch, capsys, flag, values, error):
 @pytest.mark.parametrize("word", ["", "1234", "x" * 513])
 def test_arena_requires_valid_clear_secret(launch, monkeypatch, capsys, word):
     monkeypatch.setenv("SECRET_WORD", word)
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as exit:
         cli.main(["arena", "--sc2", "/unused"])
+    assert exit.value.code == 2
     assert "Set SECRET_WORD" in capsys.readouterr().err
     assert not launch.apps
 
@@ -297,8 +300,9 @@ def test_arena_rejects_invalid_or_colliding_end_secret(
 ):
     monkeypatch.setenv("SECRET_WORD", "clear-word")
     monkeypatch.setenv("END_MATCH_SECRET_WORD", word)
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit) as exit:
         cli.main(["arena", "--sc2", "/unused"])
+    assert exit.value.code == 2
     assert "END_MATCH_SECRET_WORD must be" in capsys.readouterr().err
     assert not launch.apps
 

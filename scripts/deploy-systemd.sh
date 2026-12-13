@@ -14,16 +14,18 @@ ENV_SOURCE=
 UV=
 ORIGIN=
 PORT=8095
-VIEWERS=8
+TIMELINE_CACHE_MB=500
+BAKE_STEP=8
 START=false
 
 usage() {
     printf '%s\n' "Usage: sudo bash $0 --uv /absolute/path/to/uv --sc2 /path/to/StarCraftII --origin URL [options]" \
-        '  --env-file FILE    Copy secrets (default: checkout/.env on first install)' \
-        '  --origin URL       Public HTTPS origin (required; e.g. https://replays.example.com)' \
-        '  --port NUMBER      Loopback port (default: 8095)' \
-        '  --max-viewers N    Viewer limit (default: 8)' \
-        '  --start            Enable and start the service after installation' \
+        '  --env-file FILE           Copy secrets (default: checkout/.env on first install)' \
+        '  --origin URL              Public HTTPS origin (required; e.g. https://replays.example.com)' \
+        '  --port NUMBER             Loopback port (default: 8095)' \
+        '  --timeline-cache-mb N     Baked timeline LRU cache in MB (default: 500)' \
+        '  --bake-step N             Game loops per baked capture: 1,2,4,8,16 (default: 8)' \
+        '  --start                   Enable and start the service after installation' \
         'Copies SC2; never moves the original. Reruns stop the service for updates.' \
         'Requires systemd, rsync, useradd, runuser, and network access.'
 }
@@ -32,11 +34,12 @@ while (($#)); do
     case "$1" in
         --help|-h) usage; exit 0 ;;
         --start) START=true; shift ;;
-        --uv|--sc2|--env-file|--origin|--port|--max-viewers)
+        --uv|--sc2|--env-file|--origin|--port|--timeline-cache-mb|--bake-step)
             (($# >= 2)) || fail "Missing value for $1"
             case "$1" in
                 --uv) UV=$2 ;; --sc2) SC2_SOURCE=$2 ;; --env-file) ENV_SOURCE=$2 ;;
-                --origin) ORIGIN=$2 ;; --port) PORT=$2 ;; --max-viewers) VIEWERS=$2 ;;
+                --origin) ORIGIN=$2 ;; --port) PORT=$2 ;;
+                --timeline-cache-mb) TIMELINE_CACHE_MB=$2 ;; --bake-step) BAKE_STEP=$2 ;;
             esac
             shift 2 ;;
         *) fail "Unknown option: $1" ;;
@@ -55,7 +58,8 @@ if [[ $ORIGIN =~ :([0-9]+)$ ]]; then
     ((10#${BASH_REMATCH[1]} >= 1 && 10#${BASH_REMATCH[1]} <= 65535)) || fail 'Origin port must be 1–65535.'
 fi
 [[ $PORT =~ ^[0-9]{1,5}$ ]] && ((10#$PORT >= 1024 && 10#$PORT <= 65535)) || fail 'Port must be 1024–65535.'
-[[ $VIEWERS =~ ^[1-9][0-9]{0,3}$ ]] && ((10#$VIEWERS >= 1 && 10#$VIEWERS <= 1000)) || fail 'Viewer limit must be 1–1000.'
+[[ $TIMELINE_CACHE_MB =~ ^[1-9][0-9]{0,5}$ ]] || fail 'Timeline cache MB must be a positive integer.'
+[[ $BAKE_STEP =~ ^(1|2|4|8|16)$ ]] || fail 'Bake step must be 1, 2, 4, 8, or 16.'
 if [[ -z $ENV_SOURCE && ! -f $SECRETS ]]; then
     ENV_SOURCE=$SOURCE/.env
 fi
@@ -133,7 +137,7 @@ Environment=HOME=$DATA
 Environment=XDG_CACHE_HOME=$DATA/.cache
 Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=$APP/.venv/bin/sc2-remote-viewer arena --sc2 $SC2 --data-dir $DATA --host 127.0.0.1 --port $PORT --public-origin $ORIGIN --max-viewers $VIEWERS
+ExecStart=$APP/.venv/bin/sc2-remote-viewer arena --sc2 $SC2 --data-dir $DATA --host 127.0.0.1 --port $PORT --public-origin $ORIGIN --timeline-cache-mb $TIMELINE_CACHE_MB --bake-step $BAKE_STEP
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=90

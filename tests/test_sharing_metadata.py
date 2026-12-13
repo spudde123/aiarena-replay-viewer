@@ -4,7 +4,6 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from sc2_remote_viewer.server import create_app
-from sc2_remote_viewer.session import Session
 
 
 class HeadMetadata(HTMLParser):
@@ -36,9 +35,7 @@ class HeadMetadata(HTMLParser):
 @pytest.mark.parametrize("path", ["/", "/watch", "/index.html", "/lobby.html"])
 @pytest.mark.parametrize("origin", [None, "https://replay.example"])
 async def test_sharing_metadata_is_in_initial_html(path, origin):
-    async with TestClient(
-        TestServer(create_app(Session(), public_origin=origin))
-    ) as client:
+    async with TestClient(TestServer(create_app(public_origin=origin))) as client:
         response = await client.get(path + "?token=private-test-token")
         assert response.status == 200
         assert response.content_type == "text/html"

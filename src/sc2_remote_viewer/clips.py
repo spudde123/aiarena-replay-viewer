@@ -1,4 +1,4 @@
-"""Bounded capture history and versioned, compressed, unlisted clip files."""
+"""Versioned, compressed, unlisted clip files sliced from baked timelines."""
 
 import gzip
 import json
@@ -8,93 +8,12 @@ import os
 import re
 import secrets
 import stat
-import time
 import zlib
-from collections import deque
 from pathlib import Path
-
-from .snapshots import replay_snapshot
-from .units import selection_snapshot
 
 log = logging.getLogger(__name__)
 
 CLIP_ID = re.compile(r"[A-Za-z0-9_-]{24}")
-
-
-class ClipHistory:
-    def __init__(self):
-        self.frames = deque()
-
-    def publish(self, sample, frame_id, replay):
-        self.frames.append((frame_id, sample, replay))
-        # Extra history accommodates the browser's presentation/network delay.
-        cutoff = sample.game_loop - 40 * 22.4
-        while self.frames and self.frames[0][1].game_loop < cutoff:
-            self.frames.popleft()
-        while len(self.frames) > 2400:
-            self.frames.popleft()
-
-    def select(self, target, frame_id, seconds, camera):
-        validated_camera = validate_camera(camera)
-        end = next((f for f in reversed(self.frames) if f[0] == frame_id), None)
-        if end is None or target.terrain is None:
-            raise ValueError("That capture is no longer available; try again")
-        frames = [
-            f
-            for f in self.frames
-            if end[1].game_loop - seconds * 22.4 <= f[1].game_loop <= end[1].game_loop
-            and f[0] <= frame_id
-            and f[1].scene is not None
-        ]
-        if not frames:
-            raise ValueError("No tactical captures available")
-        return target.session_id, target.terrain, frames, validated_camera
-
-    @staticmethod
-    def build_package(session_id, terrain, frames, camera):
-        packets = []
-        previous_maps = None
-        for fid, sample, replay in frames:
-            panels = replay_snapshot(replay, sample, fid)
-            state = {
-                **panels,
-                "session_id": session_id,
-                "frame_id": fid,
-                "game_loop": sample.game_loop,
-                "state": "paused",
-                "paused": True,
-                "speed": 1,
-                "scene_available": True,
-                "inspection": selection_snapshot(
-                    sample.units, None, sample.game_loop, fid
-                ),
-            }
-            details = sample.units
-            packets.append(
-                {
-                    "type": "scene",
-                    "session_id": session_id,
-                    "frame_id": fid,
-                    "game_loop": sample.game_loop,
-                    **sample.scene.public(previous_maps),
-                    "state": state,
-                    "details": [u.public() for u in details.units]
-                    if details and details.available
-                    else [],
-                }
-            )
-            previous_maps = (sample.scene.visibility, sample.scene.creep)
-        return {
-            "version": 1,
-            "created_at": time.time(),
-            "camera": camera,
-            "terrain": {"session_id": session_id, **terrain.public()},
-            "frames": packets,
-            "duration": (packets[-1]["game_loop"] - packets[0]["game_loop"]) / 22.4,
-        }
-
-    def package(self, target, frame_id, seconds, camera):
-        return self.build_package(*self.select(target, frame_id, seconds, camera))
 
 
 def validate_camera(camera):

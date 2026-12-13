@@ -6,7 +6,6 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from sc2_remote_viewer.clips import ClipStore
 from sc2_remote_viewer.server import create_app
-from sc2_remote_viewer.session import Session
 
 
 class Metadata(HTMLParser):
@@ -44,9 +43,7 @@ async def test_clip_metadata_is_server_rendered_escaped_and_clip_specific(tmp_pa
     )
     async with TestClient(
         TestServer(
-            create_app(
-                Session(), clip_dir=tmp_path, public_origin="https://replays.example"
-            )
+            create_app(clip_dir=tmp_path, public_origin="https://replays.example")
         )
     ) as http:
         response = await http.get(clip["url"])
@@ -65,7 +62,7 @@ async def test_clip_metadata_is_server_rendered_escaped_and_clip_specific(tmp_pa
 
 async def test_clip_metadata_fallbacks_without_public_origin(tmp_path):
     clip = ClipStore(tmp_path).save(package(None))
-    async with TestClient(TestServer(create_app(Session(), clip_dir=tmp_path))) as http:
+    async with TestClient(TestServer(create_app(clip_dir=tmp_path))) as http:
         response = await http.get(clip["url"])
         page = await response.text()
         tags = Metadata(page).tags
@@ -97,7 +94,7 @@ async def test_startup_backfills_old_clips_and_page_reads_only_sidecar(
     clip = store.save(package(None))
     sidecar = store.metadata_path(clip["id"])
     sidecar.unlink()
-    async with TestClient(TestServer(create_app(Session(), clip_dir=tmp_path))) as http:
+    async with TestClient(TestServer(create_app(clip_dir=tmp_path))) as http:
         assert sidecar.exists()
 
         def unexpected(*args, **kwargs):
@@ -138,7 +135,7 @@ async def test_corrupt_sidecar_regenerates_and_corrupt_clip_returns_503(tmp_path
     sidecar.write_text("{corrupt", encoding="utf-8")
     broken_id = "y" * 24
     store.path(broken_id).write_bytes(b"not-gzip")
-    async with TestClient(TestServer(create_app(Session(), clip_dir=tmp_path))) as http:
+    async with TestClient(TestServer(create_app(clip_dir=tmp_path))) as http:
         ok = await http.get(clip["url"])
         assert ok.status == 200
         assert "10s clip" in await ok.text()

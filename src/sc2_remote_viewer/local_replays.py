@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 from stat import S_ISREG
 
+from .baker import DEFAULT_BAKE_STEP
 from .lobby import Lobby
+from .timeline import TimelineStore, local_timeline_id
 
 
 class LocalReplays:
@@ -76,9 +78,36 @@ class LocalReplays:
 
 
 class LocalLobby(Lobby):
-    def __init__(self, catalog: LocalReplays, session_factory):
-        super().__init__(catalog, session_factory, "", id_validator=catalog.validate_id)
+    def __init__(
+        self,
+        catalog: LocalReplays,
+        adapter_factory,
+        store: TimelineStore,
+        *,
+        step: int = DEFAULT_BAKE_STEP,
+        player: int = 0,
+        bake_timeout: float = 300,
+    ):
+        super().__init__(
+            catalog,
+            adapter_factory,
+            store,
+            "",
+            id_validator=catalog.validate_id,
+            step=step,
+            player=player,
+            bake_timeout=bake_timeout,
+        )
         self.removed_names: dict[str, str] = {}
+
+    def _timeline_id_for(self, match_key: str, path: Path) -> str:
+        return local_timeline_id(path, self.step, self.player)
+
+    def _label_for(self, match_key: str, path: Path) -> str:
+        return path.name
+
+    def _source_name(self) -> str:
+        return "local"
 
     async def refresh_catalog(self):
         # Only filesystem metadata is read in the thread; publish atomically on this loop.

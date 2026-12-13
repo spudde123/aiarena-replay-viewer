@@ -1,0 +1,215 @@
+"""Single-task headless SC2 baker producing progressive chunked VOD timelines."""
+
+import asyncio
+import contextlib
+import logging
+import time
+
+from .timeline import CHUNK_LOOPS, ChunkBuilder, TimelineStore, local_timeline_id
+
+log = logging.getLogger(__name__)
+
+BAKE_STEPS = (1, 2, 4, 8, 16)
+DEFAULT_BAKE_STEP = 8
+
+
+class BakeJob:
+    """Single task owns SC2 startup, headless stepping, chunk commits, and cleanup."""
+
+    def __init__(
+        self,
+        adapter,
+        store: TimelineStore,
+        timeline_id: str,
+        *,
+        match_id: str | None = None,
+        label: str = "SC2 Replay",
+        source: str = "local",
+        step: int = DEFAULT_BAKE_STEP,
+        player: int = 0,
+        timeout: float = 300,
+    ):
+        if isinstance(step, bool) or step not in BAKE_STEPS:
+            raise ValueError("Bake step must be one of 1, 2, 4, 8, 16")
+        if isinstance(timeout, bool) or timeout <= 0:
+            raise ValueError("Bake timeout must be positive seconds")
+        self.adapter = adapter
+        self.store = store
+        self.timeline_id = timeline_id
+        self.match_id = match_id
+        self.label = label
+        self.source = source
+        self.step = step
+        self.player = player
+        self.timeout = timeout
+        self.task: asyncio.Task | None = None
+        self.state = "starting"
+        self.error: str | None = None
+        self.cancelled = False
+        self.cleanup_failed = False
+        self._cleaning = False
+
+    def start(self) -> asyncio.Task:
+        self.task = asyncio.create_task(self.run(), name=f"baker-{self.timeline_id}")
+        return self.task
+
+    async def cancel(self) -> None:
+        self.cancelled = True
+        # Transport shutdown only: unblock python-sc2's cancellation drain.
+        # Protocol I/O and process cleanup remain owned by run().
+        if self.adapter and getattr(self.adapter, "ws", None):
+            with contextlib.suppress(Exception):
+                await self.adapter.ws.close()
+        if self.task:
+            if not self._cleaning and not self.task.cancelling():
+                self.task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.task
+
+    async def run(self) -> None:
+        started = time.monotonic()
+        began = False
+        succeeded = False
+        try:
+            async with asyncio.timeout(min(180, self.timeout)):
+                await self.adapter.__aenter__()
+            if self.adapter.terrain is None:
+                raise RuntimeError(
+                    getattr(self.adapter, "scene_error", None)
+                    or "Tactical terrain unavailable"
+                )
+            replay_data = getattr(self.adapter, "replay_data", None)
+            await asyncio.to_thread(
+                self.store.begin_bake,
+                self.timeline_id,
+                match_id=self.match_id,
+                label=self.label,
+                source=self.source,
+                step=self.step,
+                player=self.player,
+                terrain=self.adapter.terrain,
+                replay_data=replay_data,
+            )
+            began = True
+            self.state = "baking"
+
+            builder = ChunkBuilder()
+            chunk_index = 0
+            frame_id = 0
+            while True:
+                if time.monotonic() - started >= self.timeout:
+                    raise TimeoutError("Replay baking exceeded its wall-clock limit")
+                sample, ended = await self.adapter.observe()
+                if sample is not None and sample.scene is not None:
+                    frame_id += 1
+                    builder.add(frame_id, sample)
+                if len(builder) and (
+                    ended
+                    or (
+                        builder.start_loop is not None
+                        and builder.end_loop is not None
+                        and builder.end_loop - builder.start_loop >= CHUNK_LOOPS
+                    )
+                ):
+                    chunk = builder.finish(chunk_index)
+                    chunk_index += 1
+                    await asyncio.to_thread(
+                        self.store.append_chunk, self.timeline_id, chunk
+                    )
+                if ended:
+                    break
+                await self.adapter.step(self.step)
+                # Yield cooperatively so HTTP chunk requests stay responsive.
+                await asyncio.sleep(0)
+
+            if frame_id == 0:
+                raise RuntimeError("Replay ended without any tactical captures")
+            if len(builder):
+                chunk = builder.finish(chunk_index)
+                await asyncio.to_thread(
+                    self.store.append_chunk, self.timeline_id, chunk
+                )
+            await asyncio.to_thread(self.store.finish_bake, self.timeline_id)
+            succeeded = True
+            self.state = "ready"
+        except asyncio.CancelledError:
+            self.cancelled = True
+            self.state = "cancelled"
+            raise
+        except Exception as exc:
+            self.state = "error"
+            self.error = str(exc)
+            log.exception("Replay baker failed for %s", self.timeline_id)
+            raise
+        finally:
+            self._cleaning = True
+            try:
+                await self.adapter.close()
+            except Exception as exc:
+                self.cleanup_failed = True
+                self.state = "error"
+                self.error = self.error or str(exc)
+                log.exception("Engine cleanup failed for %s", self.timeline_id)
+            finally:
+                if began and not succeeded:
+                    with contextlib.suppress(Exception):
+                        await asyncio.to_thread(self.store.abort_bake, self.timeline_id)
+
+
+class SingleMatchRunner:
+    """Bakes a single local replay file on startup (or reuses its cached timeline)."""
+
+    def __init__(
+        self,
+        path,
+        adapter_factory,
+        store: TimelineStore,
+        *,
+        step: int = DEFAULT_BAKE_STEP,
+        player: int = 0,
+        bake_timeout: float = 300,
+    ):
+        self.path = path
+        self.adapter_factory = adapter_factory
+        self.store = store
+        self.step = step
+        self.player = player
+        self.bake_timeout = bake_timeout
+        self.timeline_id: str | None = None
+        self.job: BakeJob | None = None
+        self.error: str | None = None
+
+    async def start(self) -> None:
+        await asyncio.to_thread(self.store.scan)
+        self.timeline_id = await asyncio.to_thread(
+            local_timeline_id, self.path, self.step, self.player
+        )
+        existing = self.store.get(self.timeline_id)
+        if existing is not None and existing["status"] == "ready":
+            self.store.touch(self.timeline_id)
+            return
+        adapter = self.adapter_factory(self.path, "local")
+        self.job = BakeJob(
+            adapter,
+            self.store,
+            self.timeline_id,
+            match_id="local",
+            label=self.path.name,
+            source="local",
+            step=self.step,
+            player=self.player,
+            timeout=self.bake_timeout,
+        )
+        task = self.job.start()
+        task.add_done_callback(self._on_done)
+
+    def _on_done(self, task: asyncio.Task) -> None:
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is not None:
+            self.error = str(exc)
+
+    async def close(self) -> None:
+        if self.job is not None:
+            await self.job.cancel()

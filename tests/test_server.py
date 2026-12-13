@@ -2,22 +2,20 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from sc2_remote_viewer.server import create_app
-from sc2_remote_viewer.session import Session
 
 
 @pytest.mark.parametrize(
     "method,path,status,logged",
     [
         ("GET", "/lobby/status", 200, False),
+        ("GET", "/timelines/demo/manifest", 200, False),
         ("GET", "/lobby/status", 500, True),
         ("GET", "/lobby/status", 403, True),
         ("POST", "/lobby/status", 200, True),
         ("GET", "/status", 200, True),
     ],
 )
-def test_access_logger_only_suppresses_successful_lobby_polls(
-    method, path, status, logged
-):
+def test_access_logger_only_suppresses_successful_polling(method, path, status, logged):
     import logging
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -40,41 +38,46 @@ def test_access_logger_only_suppresses_successful_lobby_polls(
 
 @pytest.fixture
 async def client():
-    session = Session()
-    async with TestClient(TestServer(create_app(session))) as client:
-        yield client, session
+    async with TestClient(TestServer(create_app())) as client:
+        yield client
 
 
-async def test_static_assets_status_and_terrain(client):
-    http, session = client
+async def test_static_assets_status_and_demo_timeline_endpoints(client):
     for path in ("/", "/app.js", "/panels.js", "/inspector.js", "/favicon.svg"):
-        assert (await http.get(path)).status == 200
-    manifest = await (await http.get("/stylized-units.json")).json()
-    assert manifest["version"] == 1 and len(manifest["models"]) >= 100
-    mesh = await http.get("/stylized-units.glb")
+        assert (await client.get(path)).status == 200
+    manifest_asset = await (await client.get("/stylized-units.json")).json()
+    assert manifest_asset["version"] == 1 and len(manifest_asset["models"]) >= 100
+    mesh = await client.get("/stylized-units.glb")
     assert mesh.status == 200 and (await mesh.read()).startswith(b"glTF")
-    assert (await http.get("/not-a-file")).status == 404
-    status = await (await http.get("/status")).json()
-    assert status["source"] == "demo" and status["scene_available"]
-    terrain = await (await http.get("/terrain.json")).json()
-    assert terrain["session_id"] == session.session_id
-    assert terrain["types"][0][1] == "Marine"
+    assert (await client.get("/not-a-file")).status == 404
 
+    status = await (await client.get("/status")).json()
+    assert status["mode"] == "demo" and status["timeline_id"] == "demo"
+    assert status["status"] == "ready"
 
-async def test_demo_scene_stream_is_available_without_media(client):
-    http, session = client
-    control = await http.ws_connect("/control")
-    hello = await control.receive_json()
-    scene = await http.ws_connect("/scene")
-    await scene.send_json({"token": hello["token"]})
-    packet = await scene.receive_json()
-    assert packet["type"] == "scene" and len(packet["units"]) == 2
-    assert len(packet["units"][0]) == 12 and packet["units"][0][11] is None
-    assert packet["units"][0][0] == "9007199254740993"
-    assert packet["state"]["source"] == "demo"
-    assert packet["state"]["panels"]["error"].startswith("Synthetic")
-    lobby_status = await http.get("/lobby/status")
+    lobby_status = await client.get("/lobby/status")
     assert lobby_status.headers["Cache-Control"] == "no-store"
-    assert await lobby_status.json() == {"enabled": False}
-    await control.close()
-    await scene.close()
+    assert await lobby_status.json() == {"enabled": False, "timeline_id": "demo"}
+
+    manifest = await (await client.get("/timelines/demo/manifest")).json()
+    assert manifest["status"] == "ready" and len(manifest["chunks"]) >= 4
+
+    boot_res = await client.get("/timelines/demo/bootstrap")
+    assert boot_res.status == 200
+    assert "immutable" in boot_res.headers["Cache-Control"]
+    bootstrap = await boot_res.json()
+    assert bootstrap["terrain"]["session_id"] == "demo"
+    assert bootstrap["terrain"]["types"][0][1] == "Marine"
+
+    chunk_res = await client.get("/timelines/demo/chunks/0")
+    assert chunk_res.status == 200
+    assert "immutable" in chunk_res.headers["Cache-Control"]
+    chunk = await chunk_res.json()
+    assert chunk["index"] == 0 and len(chunk["frames"]) > 0
+    assert len(chunk["frames"][0]["units"][0]) == 12
+    assert chunk["frames"][0]["creep"]["encoding"] == "u1-base64"
+
+    assert (await client.get("/timelines/demo/chunks/999")).status == 404
+    assert (await client.get("/timelines/missing/manifest")).status == 404
+    assert (await client.get("/watch/demo")).status == 200
+    assert (await client.get("/watch/missing")).status == 404

@@ -1,4 +1,3 @@
-import asyncio
 import base64
 import os
 import time
@@ -6,20 +5,20 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
-from aiohttp import WSMsgType
 from aiohttp.test_utils import TestClient, TestServer
 from s2clientprotocol import common_pb2 as common
 from s2clientprotocol import data_pb2 as data
 from s2clientprotocol import raw_pb2 as raw
 from s2clientprotocol import sc2api_pb2 as pb
 
+from sc2_remote_viewer.baker import BakeJob
 from sc2_remote_viewer.capture import Sample
 from sc2_remote_viewer.footprints import footprints, presentation_flags
 from sc2_remote_viewer.production import Catalog, Product
 from sc2_remote_viewer.sc2_adapter import SC2Adapter
 from sc2_remote_viewer.scene import capture_scene, capture_terrain, grid
 from sc2_remote_viewer.server import create_app
-from sc2_remote_viewer.session import Session
+from sc2_remote_viewer.timeline import TimelineStore, decode_chunk_frames
 from sc2_remote_viewer.units import capture_units
 
 
@@ -451,8 +450,9 @@ class RawAdapter:
     ws = None
     terrain = terrain()
 
-    def __init__(self):
+    def __init__(self, end_loop=16):
         self.loop = 0
+        self.end_loop = end_loop
         self.closed = False
 
     async def __aenter__(self):
@@ -465,7 +465,7 @@ class RawAdapter:
             time.monotonic(),
             scene=capture_scene(r, catalog()),
             units=capture_units(r.units, catalog(), (1, 2)),
-        ), False
+        ), self.loop >= self.end_loop
 
     async def step(self, count):
         self.loop += count
@@ -474,53 +474,19 @@ class RawAdapter:
         self.closed = True
 
 
-async def result(ws, id):
-    async with asyncio.timeout(2):
-        while True:
-            value = await ws.receive_json()
-            if value.get("type") == "result" and value["id"] == id:
-                return value
-
-
-async def test_scene_stream_auth_pause_selection_step_and_read_only():
-    adapter = RawAdapter()
-    session = Session(fps=25, adapter=adapter)
-    async with TestClient(TestServer(create_app(session))) as http:
-        assert (await http.get("/terrain.json")).status == 200
-        assert (await http.post("/offer", json={})).status == 405
-        response = await http.get("/scene")
-        assert response.status == 403
-        control = await http.ws_connect("/control")
-        hello = await control.receive_json()
-        await control.send_json({"id": "pause", "type": "pause", "paused": True})
-        assert (await result(control, "pause"))["status"] == "applied"
-        bad = await http.ws_connect("/scene")
-        await bad.send_json({"token": "wrong"})
-        assert (await bad.receive()).type == WSMsgType.CLOSE
-        await bad.close()
-        scene = await http.ws_connect("/scene")
-        await scene.send_json({"token": hello["token"]})
-        first = await asyncio.wait_for(scene.receive_json(), 2)
-        assert first["state"]["paused"] and first["visibility"] is not None
-        assert first["state"]["frame_id"] == first["frame_id"]
-        assert first["state"]["game_loop"] == first["game_loop"]
-        await control.send_json(
-            {"id": "select", "type": "select", "tag": str((1 << 53) + 1)}
-        )
-        assert (await result(control, "select"))["status"] == "applied"
-        selected = await asyncio.wait_for(scene.receive_json(), 2)
-        assert (
-            selected["frame_id"] == first["frame_id"]
-        )  # state changes without a new capture
-        assert selected["sequence"] > first["sequence"]
-        assert selected["state"]["inspection"]["selected_tag"] == str((1 << 53) + 1)
-        assert selected["visibility"] is None and selected["visibility_available"]
-        await control.send_json({"id": "step", "type": "step"})
-        assert (await result(control, "step"))["status"] == "applied"
-        stepped = await asyncio.wait_for(scene.receive_json(), 2)
-        assert stepped["game_loop"] == selected["game_loop"] + 1
-        await scene.send_json({"type": "step"})
-        assert (await scene.receive()).type == WSMsgType.CLOSE
-        await scene.close()
-        await control.close()
+async def test_baked_scene_timeline_serves_bootstrap_and_chunks(tmp_path):
+    adapter = RawAdapter(end_loop=16)
+    store = TimelineStore(tmp_path)
+    job = BakeJob(adapter, store, "raw_test", step=8)
+    await job.start()
     assert adapter.closed
+    async with TestClient(
+        TestServer(create_app(store=store, default_timeline="raw_test"))
+    ) as http:
+        boot = await (await http.get("/timelines/raw_test/bootstrap")).json()
+        assert boot["terrain"]["session_id"] == "raw_test"
+        chunk = await (await http.get("/timelines/raw_test/chunks/0")).json()
+        frames = decode_chunk_frames(chunk)
+        assert [f["game_loop"] for f in frames] == [0, 8, 16]
+        assert frames[0]["units"][0][0] == str((1 << 53) + 1)
+        assert frames[0]["details"][0]["tag"] == str((1 << 53) + 1)

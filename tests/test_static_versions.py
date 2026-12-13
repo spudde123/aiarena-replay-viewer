@@ -8,7 +8,6 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from sc2_remote_viewer import server
-from sc2_remote_viewer.session import Session
 
 
 class Assets(HTMLParser):
@@ -28,7 +27,7 @@ class Assets(HTMLParser):
 
 @pytest.mark.parametrize("page", ["/", "/watch", "/index.html", "/lobby.html"])
 async def test_pages_version_all_script_stylesheet_urls_and_revalidate_html(page):
-    async with TestClient(TestServer(server.create_app(Session()))) as client:
+    async with TestClient(TestServer(server.create_app())) as client:
         response = await client.get(page)
         assert response.headers["Cache-Control"] == "no-cache"
         assets = Assets(await response.text()).urls
@@ -52,7 +51,7 @@ async def test_content_changes_update_only_that_assets_url_without_server_restar
 ):
     shutil.copytree(server.STATIC, tmp_path / "static")
     monkeypatch.setattr(server, "STATIC", tmp_path / "static")
-    async with TestClient(TestServer(server.create_app(Session()))) as client:
+    async with TestClient(TestServer(server.create_app())) as client:
         before = Assets(await (await client.get("/")).text()).urls
         css = server.STATIC / "style.css"
         css.write_text(css.read_text() + "\n/* new deployment */\n")
@@ -65,7 +64,7 @@ async def test_content_changes_update_only_that_assets_url_without_server_restar
 
 
 async def test_unchanged_assets_revalidate_using_etags_and_unversioned_urls_are_not_fresh_cached():
-    async with TestClient(TestServer(server.create_app(Session()))) as client:
+    async with TestClient(TestServer(server.create_app())) as client:
         response = await client.get("/style.css")
         assert response.headers["Cache-Control"] == "no-cache"
         etag = response.headers["ETag"]

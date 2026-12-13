@@ -8,7 +8,6 @@ from s2clientprotocol import data_pb2 as data
 from s2clientprotocol import raw_pb2 as raw
 from s2clientprotocol import sc2api_pb2 as pb
 
-from sc2_remote_viewer.controls import parse_command
 from sc2_remote_viewer.production import Catalog
 from sc2_remote_viewer.units import (
     MAX_ORDERS,
@@ -17,6 +16,7 @@ from sc2_remote_viewer.units import (
     capture_units,
     parse_roster_query,
     selection_snapshot,
+    valid_tag,
 )
 
 
@@ -115,19 +115,13 @@ def test_tags_are_exact_decimal_strings_beyond_javascript_integer_precision():
         "1" * 1000,
     ],
 )
-def test_tag_command_rejections(tag):
-    with pytest.raises(ValueError):
-        parse_command({"id": "r", "type": "select", "tag": tag})
+def test_tag_validation_rejections(tag):
+    assert not valid_tag(tag)
 
 
-def test_selection_validation_and_no_extra_protocol_fields():
-    assert parse_command({"id": "r", "type": "select", "tag": None}).values == {
-        "tag": None
-    }
-    tag = "18446744073709551615"
-    assert parse_command({"id": "r", "type": "select", "tag": tag}).values["tag"] == tag
-    with pytest.raises(ValueError):
-        parse_command({"id": "r", "type": "select", "tag": "1", "world_pos": {"x": 50}})
+def test_tag_validation_accepts_canonical_uint64():
+    assert valid_tag("18446744073709551615")
+    assert valid_tag("1")
 
 
 def test_passengers_are_deduplicated_limited_and_not_given_fabricated_position_or_orders():
