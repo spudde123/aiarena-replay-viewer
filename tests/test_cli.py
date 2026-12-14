@@ -47,10 +47,16 @@ def test_deployment_service_command_uses_valid_cli_options():
         ORIGIN="https://watch.example",
         TIMELINE_CACHE_MB="500",
         BAKE_STEP="8",
+        BAKE_TIMEOUT_SECONDS="900",
     )
     args = cli.build_parser().parse_args(shlex.split(command)[1:])
     assert args.command == "arena" and args.sc2 == Path("/opt/StarCraftII")
-    assert args.port == 8095 and args.timeline_cache_mb == 500 and args.bake_step == 8
+    assert (
+        args.port == 8095
+        and args.timeline_cache_mb == 500
+        and args.bake_step == 8
+        and args.bake_timeout_seconds == 900
+    )
 
 
 def test_no_arguments_show_help_without_starting_anything(launch, capsys):

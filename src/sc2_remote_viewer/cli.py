@@ -11,7 +11,12 @@ from aiohttp import web
 from dotenv import load_dotenv
 
 from .arena import DEFAULT_CACHE_MB, ArenaClient
-from .baker import BAKE_STEPS, DEFAULT_BAKE_STEP, SingleMatchRunner
+from .baker import (
+    BAKE_STEPS,
+    DEFAULT_BAKE_STEP,
+    DEFAULT_BAKE_TIMEOUT,
+    SingleMatchRunner,
+)
 from .demo import populate_demo_timeline
 from .lobby import Lobby
 from .local_replays import LocalLobby, LocalReplays
@@ -84,8 +89,8 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--bake-timeout-seconds",
             type=int,
-            default=300,
-            help="Wall-clock timeout for baking one replay (default: 300)",
+            default=DEFAULT_BAKE_TIMEOUT,
+            help="Wall-clock timeout for processing one replay (default: 900)",
         )
         if name == "arena":
             command.add_argument(

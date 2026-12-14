@@ -8,7 +8,8 @@ import secrets
 from collections import deque
 from pathlib import Path
 
-from .baker import DEFAULT_BAKE_STEP, BakeJob
+from .baker import DEFAULT_BAKE_STEP, DEFAULT_BAKE_TIMEOUT, BakeJob
+from .errors import classify_error
 from .timeline import TimelineStore, arena_timeline_id
 
 log = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ class Lobby:
         id_validator=match_id,
         step: int = DEFAULT_BAKE_STEP,
         player: int = 0,
-        bake_timeout: float = 300,
+        bake_timeout: float = DEFAULT_BAKE_TIMEOUT,
     ):
         end_match_secret_word = end_match_secret_word.strip()
         if end_match_secret_word and (
@@ -188,9 +189,11 @@ class Lobby:
             job: BakeJob | None = None
             outcome: dict = {"match_id": self.active}
             cleanup_failed = False
+            stage = "fetch"
             try:
                 async with asyncio.timeout(120):
                     path = await self.arena.resolve(self.active)
+                stage = "bake"
                 tid = await asyncio.to_thread(self._timeline_id_for, self.active, path)
                 existing = self.store.get(tid)
                 if existing is not None and existing["status"] == "ready":
@@ -227,12 +230,19 @@ class Lobby:
                     raise
                 outcome.update(status="stopped", reason="admin")
             except Exception as exc:
-                log.warning("Bake %s failed (%s)", self.active, type(exc).__name__)
+                category, user_message = classify_error(exc, stage=stage)
+                log.warning(
+                    "Bake %s failed at %s [%s] (%s: %s)",
+                    self.active,
+                    stage,
+                    category,
+                    type(exc).__name__,
+                    exc,
+                )
                 outcome.update(
                     status="error",
-                    error=str(exc)
-                    if isinstance(exc, ValueError)
-                    else "Replay could not be processed. Check the server's SC2 build, map/data installation and engine log.",
+                    error=user_message,
+                    error_category=category,
                 )
             finally:
                 self.phase = "closing"
@@ -244,7 +254,8 @@ class Lobby:
                     log.error("Owned replay cleanup failed; halting bake queue")
                     outcome.update(
                         status="error",
-                        error="Engine cleanup failed; operator restart required.",
+                        error="The replay engine got stuck; the queue is paused until the site owner restarts the server.",
+                        error_category="engine_halted",
                     )
                 self.current_job = None
                 if cleanup_failed:

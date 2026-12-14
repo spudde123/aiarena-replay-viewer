@@ -253,3 +253,128 @@ test('compact-v1 details expand with current unit position and filter roster cle
   assert.equal(roster.items[0].name, 'Marine');
   assert.equal(roster.items[0].tag, '10');
 });
+
+test('TimelinePlayer halts cleanly on 404 chunk or manifest without retrying in a storm', async () => {
+  const requests = [];
+  const errors = [];
+  let timers = [];
+  const chunk0 = {
+    version: 1,
+    index: 0,
+    start_loop: 0,
+    end_loop: 8,
+    frames: [
+      {
+        frame_id: 1,
+        game_loop: 0,
+        omitted_units: 0,
+        creep_available: false,
+        creep: null,
+        activity: null,
+        details_available: true,
+        details_error: null,
+        omitted_details: 0,
+        units: [],
+        details: [],
+      },
+    ],
+  };
+  let chunk1Status = 503;
+  let manifestStatus = 200;
+  const context = vm.createContext({
+    window: {
+      TacticalView: {
+        async startTimeline() {},
+        presentTimeline() {},
+      },
+    },
+    fetch: async (url) => {
+      requests.push(url);
+      if (url.endsWith('/manifest')) {
+        if (manifestStatus !== 200) {
+          return {
+            ok: false,
+            status: manifestStatus,
+            text: async () => 'Timeline unavailable',
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            status: 'baking',
+            duration_loops: 1000,
+            buffered_loops: 344,
+            chunks: [
+              { index: 0, start_loop: 0, end_loop: 8, frames: 1 },
+              { index: 1, start_loop: 16, end_loop: 344, frames: 1 },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith('/bootstrap')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            terrain: { types: [] },
+            replay: null,
+            source: 'sc2',
+          }),
+        };
+      }
+      if (url.endsWith('/chunks/0')) {
+        return { ok: true, status: 200, json: async () => chunk0 };
+      }
+      if (url.endsWith('/chunks/1')) {
+        return {
+          ok: false,
+          status: chunk1Status,
+          text: async () => 'Chunk unavailable',
+        };
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    },
+    AbortSignal,
+    URLSearchParams,
+    setTimeout: (fn) => {
+      timers.push(fn);
+      return timers.length;
+    },
+    clearTimeout: () => {
+      timers = [];
+    },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+  });
+  vm.runInContext(source, context);
+  const player = context.window.TimelinePlayer;
+  await player.start('a5200299_s8_p0', {
+    onError: (msg) => errors.push(msg),
+  });
+
+  // Chunk 1 failed with transient 503 during initial prefetch -> must back off and not retry on every tick!
+  const chunk1CallsBefore = requests.filter((u) =>
+    u.endsWith('/chunks/1'),
+  ).length;
+  player.playheadLoop = 20;
+  player.lastTick = 0;
+  player.tick(16);
+  player.tick(32);
+  player.tick(48);
+  assert.equal(
+    requests.filter((u) => u.endsWith('/chunks/1')).length,
+    chunk1CallsBefore,
+    'Transient chunk failure must back off instead of retrying every frame',
+  );
+
+  // When manifest returns 404 (aborted bake), player must halt and stop polling completely!
+  manifestStatus = 404;
+  chunk1Status = 404;
+  const poll = timers.shift();
+  await poll();
+  assert.equal(player.unavailable, true);
+  assert.equal(player.paused, true);
+  assert.equal(timers.length, 0, '404 manifest must not schedule another poll');
+  assert.ok(errors.some((m) => m.includes('Return to the lobby')));
+});

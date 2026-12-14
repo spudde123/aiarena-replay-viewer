@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 
 import aiohttp
 
+from .errors import ArenaError
 from .lobby import match_id as validate_match_id
 from .sc2_adapter import replay_version
 
@@ -106,11 +107,19 @@ class ArenaClient:
                     missing_ok=True
                 )  # Invalid/partial cache must not poison future requests.
         if not self.token:
-            raise ValueError("AI Arena access is not configured on this server")
+            raise ArenaError(
+                "AI Arena access is not configured on this server",
+                user_message="The server's aiarena.net connection needs attention — please let the site owner know.",
+                category="arena_config",
+            )
         try:
             return await self._download(match_id, path)
         except (aiohttp.ClientError, TimeoutError) as exc:
-            raise ValueError("AI Arena lookup/download failed or timed out") from exc
+            raise ArenaError(
+                "AI Arena lookup/download failed or timed out",
+                user_message="Could not download the replay from aiarena.net right now. Please try again later.",
+                category="arena",
+            ) from exc
 
     def _prune_cache(self):
         """One batch per download; only canonical numeric, regular replay files."""
@@ -149,21 +158,47 @@ class ArenaClient:
             json={"query": QUERY, "variables": {"id": relay_id}},
             allow_redirects=False,
         ) as response:
+            if response.status in {401, 403}:
+                raise ArenaError(
+                    f"AI Arena lookup failed (HTTP {response.status})",
+                    user_message="The server's aiarena.net connection needs attention — please let the site owner know.",
+                    category="arena_config",
+                )
             if response.status != 200:
-                raise ValueError(f"AI Arena lookup failed (HTTP {response.status})")
+                raise ArenaError(
+                    f"AI Arena lookup failed (HTTP {response.status})",
+                    user_message="Could not reach aiarena.net right now. Please try again later.",
+                    category="arena",
+                )
             body = await read_limited(response, 1024 * 1024)
             try:
                 payload = json.loads(body)
                 match = (payload.get("data") or {}).get("node")
                 if payload.get("errors"):
-                    raise ValueError("AI Arena could not resolve this match")
+                    raise ArenaError(
+                        "AI Arena could not resolve this match",
+                        user_message="aiarena.net could not resolve this match right now. Please try again later.",
+                        category="arena",
+                    )
                 if not match or str(match["databaseId"]) != match_id:
-                    raise ValueError("Match was not found on AI Arena")
+                    raise ArenaError(
+                        "Match was not found on AI Arena",
+                        user_message="Match not found on aiarena.net. Check the match ID.",
+                        category="match",
+                    )
                 url = (match.get("result") or {}).get("replayFile")
                 if not url:
-                    raise ValueError("Match has no downloadable replay yet")
+                    raise ArenaError(
+                        "Match has no downloadable replay yet",
+                        user_message="This match has no downloadable replay on aiarena.net yet.",
+                        category="match",
+                    )
                 if not isinstance(url, str):
-                    raise ValueError("AI Arena returned an invalid replay URL")
+                    raise ArenaError(
+                        "AI Arena returned an invalid replay URL",
+                        user_message="aiarena.net returned an unexpected response for this match. Please try again later.",
+                        category="arena",
+                    )
             except (
                 KeyError,
                 TypeError,
@@ -171,23 +206,31 @@ class ArenaClient:
                 json.JSONDecodeError,
                 UnicodeDecodeError,
             ) as exc:
-                raise ValueError("AI Arena returned an invalid match response") from exc
+                raise ArenaError(
+                    "AI Arena returned an invalid match response",
+                    user_message="aiarena.net returned an unexpected response for this match. Please try again later.",
+                    category="arena",
+                ) from exc
         # Only prune once a real downloadable replay is confirmed. Cache hits and
         # failed lookups do not delete anything; the lobby has closed the prior engine.
         replay_url(url)
         try:
             await asyncio.to_thread(self._prune_cache)
         except OSError as exc:
-            raise ValueError(
-                "Cannot clean replay cache; check server storage permissions"
+            raise ArenaError(
+                "Cannot clean replay cache; check server storage permissions",
+                user_message="The server couldn't save replay data — please let the site owner know.",
+                category="storage",
             ) from exc
         try:
             descriptor, filename = await asyncio.to_thread(
                 tempfile.mkstemp, prefix=".download-", dir=self.directory
             )
         except OSError as exc:
-            raise ValueError(
-                "Cannot write replay cache; check server storage space and permissions"
+            raise ArenaError(
+                "Cannot write replay cache; check server storage space and permissions",
+                user_message="The server couldn't save replay data — please let the site owner know.",
+                category="storage",
             ) from exc
         temp = Path(filename)
         try:
@@ -199,48 +242,66 @@ class ArenaClient:
                             if response.status in {301, 302, 303, 307, 308}:
                                 location = response.headers.get("Location")
                                 if not location:
-                                    raise ValueError(
-                                        "Replay download redirect missing Location header"
+                                    raise ArenaError(
+                                        "Replay download redirect missing Location header",
+                                        user_message="Could not download the replay from aiarena.net right now. Please try again later.",
+                                        category="arena",
                                     )
                                 url = urljoin(url, location)
                                 continue
                             if response.status != 200:
-                                raise ValueError(
-                                    f"Replay download failed (HTTP {response.status})"
+                                raise ArenaError(
+                                    f"Replay download failed (HTTP {response.status})",
+                                    user_message="Could not download the replay file from aiarena.net right now. Please try again later.",
+                                    category="arena",
                                 )
                             if (
                                 response.content_length
                                 and response.content_length > MAX_REPLAY
                             ):
-                                raise ValueError(
-                                    "Replay exceeds the 64 MiB download limit"
+                                raise ArenaError(
+                                    "Replay exceeds the 64 MiB download limit",
+                                    user_message="This replay exceeds the 64 MiB download limit.",
+                                    category="match",
                                 )
                             size = 0
                             async for chunk in response.content.iter_chunked(64 * 1024):
                                 size += len(chunk)
                                 if size > MAX_REPLAY:
-                                    raise ValueError(
-                                        "Replay exceeds the 64 MiB download limit"
+                                    raise ArenaError(
+                                        "Replay exceeds the 64 MiB download limit",
+                                        user_message="This replay exceeds the 64 MiB download limit.",
+                                        category="match",
                                     )
                                 await asyncio.to_thread(output.write, chunk)
                             break
                     else:
-                        raise ValueError("Too many replay download redirects")
+                        raise ArenaError(
+                            "Too many replay download redirects",
+                            user_message="Could not download the replay from aiarena.net right now. Please try again later.",
+                            category="arena",
+                        )
             except OSError as exc:
-                raise ValueError(
-                    "Cannot write replay cache; check server storage space and permissions"
+                raise ArenaError(
+                    "Cannot write replay cache; check server storage space and permissions",
+                    user_message="The server couldn't save replay data — please let the site owner know.",
+                    category="storage",
                 ) from exc
             try:
                 await asyncio.to_thread(replay_version, temp)
             except Exception as exc:
-                raise ValueError(
-                    "Downloaded file is not a supported SC2 replay archive"
+                raise ArenaError(
+                    "Downloaded file is not a supported SC2 replay archive",
+                    user_message="The downloaded replay file appears corrupted or unsupported.",
+                    category="match",
                 ) from exc
             try:
                 await asyncio.to_thread(temp.replace, path)
             except OSError as exc:
-                raise ValueError(
-                    "Cannot write replay cache; check server storage space and permissions"
+                raise ArenaError(
+                    "Cannot write replay cache; check server storage space and permissions",
+                    user_message="The server couldn't save replay data — please let the site owner know.",
+                    category="storage",
                 ) from exc
             return path
         finally:

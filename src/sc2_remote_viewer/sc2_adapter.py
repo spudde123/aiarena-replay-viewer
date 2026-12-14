@@ -18,6 +18,7 @@ from s2clientprotocol import common_pb2
 from s2clientprotocol import sc2api_pb2 as pb
 
 from .capture import Sample
+from .errors import MissingSC2BuildError, ProcessingTimeoutError, SC2EngineError
 from .production import Activity, Catalog, capture_activity
 from .replay_data import Participant, ReplayData, load_replay
 from .scene import capture_observation_scene, capture_terrain
@@ -127,7 +128,7 @@ class SC2Adapter:
         build, data = await asyncio.to_thread(replay_version, self.replay)
         executable = self.root / "Versions" / build / "SC2_x64"
         if not executable.is_file():
-            raise FileNotFoundError(f"Replay needs {executable}")
+            raise MissingSC2BuildError(f"Replay needs {executable}", build)
         # Must precede importing python-sc2 (its path lookup is lazy but global).
         os.environ["SC2PATH"] = str(self.root)
         from sc2.client import Client
@@ -161,8 +162,10 @@ class SC2Adapter:
         deadline = time.monotonic() + 60
         while True:
             if self.process.returncode is not None:
-                raise RuntimeError(
-                    f"SC2 exited ({self.process.returncode}); see {self.engine_log}"
+                raise SC2EngineError(
+                    f"SC2 exited ({self.process.returncode}); see {self.engine_log}",
+                    user_message="The replay engine crashed while starting up. Please try again, or let the site owner know if it keeps happening.",
+                    category="sc2",
                 )
             try:
                 self.ws = await self.http.ws_connect(
@@ -171,7 +174,11 @@ class SC2Adapter:
                 break
             except aiohttp.ClientConnectorError:
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f"SC2 startup; see {self.engine_log}")
+                    raise ProcessingTimeoutError(
+                        f"SC2 startup; see {self.engine_log}",
+                        user_message="The replay engine timed out starting up. Please try again, or let the site owner know if it keeps happening.",
+                        category="sc2",
+                    )
                 await asyncio.sleep(0.25)
         self.client = Client(self.ws)
         ping = (await self.request(ping=pb.RequestPing())).ping
@@ -179,7 +186,11 @@ class SC2Adapter:
             ping.base_build != int(build[4:])
             or ping.data_version.lower() != data.lower()
         ):
-            raise RuntimeError(f"SC2 build/data mismatch: {ping}")
+            raise SC2EngineError(
+                f"SC2 build/data mismatch: {ping}",
+                user_message="The server's SC2 installation doesn't match this replay's build — please let the site owner know.",
+                category="sc2_config",
+            )
         info = (
             await self.request(
                 replay_info=pb.RequestReplayInfo(
@@ -188,7 +199,11 @@ class SC2Adapter:
             )
         ).replay_info
         if info.HasField("error"):
-            raise RuntimeError(f"Cannot read replay: {info}")
+            raise SC2EngineError(
+                f"Cannot read replay: {info}",
+                user_message="This replay could not be opened by SC2 (it may be corrupted or unsupported).",
+                category="match",
+            )
         if self.player and self.player not in {
             p.player_info.player_id for p in info.player_info
         }:
@@ -230,8 +245,29 @@ class SC2Adapter:
             request.map_data = await asyncio.to_thread(self.map_path.read_bytes)
         result = (await self.request(start_replay=request)).start_replay
         if result.HasField("error"):
-            raise RuntimeError(
-                f"Cannot start replay (check map/data availability): {result}"
+            err = result.error
+            map_errors = {
+                pb.ResponseStartReplay.InvalidMapData,
+                pb.ResponseStartReplay.InvalidMapPath,
+                pb.ResponseStartReplay.DownloadError,
+            }
+            replay_errors = {
+                pb.ResponseStartReplay.InvalidReplayData,
+                pb.ResponseStartReplay.InvalidReplayPath,
+            }
+            if err in map_errors:
+                msg = "This replay's map isn't installed on this server yet — please let the site owner know."
+                cat = "sc2_config"
+            elif err in replay_errors:
+                msg = "This replay could not be opened by SC2 (it may be corrupted or unsupported)."
+                cat = "match"
+            else:
+                msg = "The replay engine could not start this match. Please try again, or let the site owner know if it keeps happening."
+                cat = "sc2"
+            raise SC2EngineError(
+                f"Cannot start replay (check map/data availability): {result}",
+                user_message=msg,
+                category=cat,
             )
         info = (await self.request(game_info=pb.RequestGameInfo())).game_info
         game_data = None

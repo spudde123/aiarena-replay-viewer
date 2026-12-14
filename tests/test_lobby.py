@@ -150,5 +150,90 @@ async def test_lobby_admin_cancel_active_bake_and_halt_on_cleanup_failure(tmp_pa
         await until(lambda: bad_lobby.phase == "error")
         with pytest.raises(ValueError, match="restart"):
             bad_lobby.request("302")
+        assert bad_lobby.history[0]["error_category"] == "engine_halted"
+        assert "site owner" in bad_lobby.history[0]["error"]
     finally:
         await bad_lobby.close()
+
+
+async def test_lobby_separates_arena_sc2_timeout_and_storage_errors(tmp_path):
+    from sc2_remote_viewer.errors import (
+        ArenaError,
+        MissingSC2BuildError,
+        ProcessingTimeoutError,
+        SC2EngineError,
+    )
+
+    class ErrorArena(FakeArena):
+        def __init__(self, directory, failures):
+            super().__init__(directory)
+            self.failures = failures
+
+        async def resolve(self, match_id):
+            exc = self.failures.get(match_id)
+            if exc is not None:
+                raise exc
+            return await super().resolve(match_id)
+
+    class ErrorAdapter(FakeAdapter):
+        def __init__(self, exc):
+            super().__init__()
+            self._exc = exc
+
+        async def __aenter__(self):
+            raise self._exc
+
+    fetch_errors = {
+        "10": TimeoutError("upstream hung"),
+        "11": ArenaError(
+            "AI Arena lookup failed (HTTP 401)",
+            user_message="The server's aiarena.net connection needs attention — please let the site owner know.",
+            category="arena_config",
+        ),
+    }
+    bake_errors = {
+        "12": MissingSC2BuildError(
+            "Replay needs /opt/SC2/Versions/Base99999/SC2_x64", "Base99999"
+        ),
+        "13": SC2EngineError(
+            "Cannot start replay: InvalidMapData",
+            user_message="This replay's map isn't installed on this server yet — please let the site owner know.",
+            category="sc2_config",
+        ),
+        "14": ProcessingTimeoutError(
+            "Replay baking exceeded its 900s wall-clock limit",
+            user_message="This replay took too long to process and timed out.",
+            category="timeout",
+        ),
+        "15": OSError("No space left on device"),
+    }
+
+    store = TimelineStore(tmp_path / "timelines")
+    lobby = Lobby(
+        ErrorArena(tmp_path, fetch_errors),
+        lambda p, k: ErrorAdapter(bake_errors[k]),
+        store,
+        "clear-secret",
+    )
+    await lobby.start()
+    try:
+        for mid in ("10", "11", "12", "13", "14", "15"):
+            lobby.request(mid)
+            await until(lambda m=mid: any(h["match_id"] == m for h in lobby.history))
+        by_id = {h["match_id"]: h for h in lobby.history}
+        assert by_id["10"]["error_category"] == "arena"
+        assert "aiarena.net" in by_id["10"]["error"]
+        assert by_id["11"]["error_category"] == "arena_config"
+        assert "site owner" in by_id["11"]["error"]
+        assert by_id["12"]["error_category"] == "sc2_config"
+        assert "Base99999" in by_id["12"]["error"]
+        assert "/opt/SC2" not in by_id["12"]["error"]
+        assert by_id["13"]["error_category"] == "sc2_config"
+        assert "map" in by_id["13"]["error"]
+        assert by_id["14"]["error_category"] == "timeout"
+        assert "timed out" in by_id["14"]["error"]
+        assert by_id["15"]["error_category"] == "storage"
+        assert "site owner" in by_id["15"]["error"]
+        assert "No space" not in by_id["15"]["error"]
+    finally:
+        await lobby.close()

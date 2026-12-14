@@ -362,6 +362,7 @@
       this.replayMeta = null;
       this.chunks = new Map();
       this.loading = new Map();
+      this.chunkBackoff = new Map();
       this.currentChunkIndex = 0;
       this.currentFrameIndex = 0;
       this.playheadLoop = 0;
@@ -369,6 +370,7 @@
       this.speed = 1;
       this.selectedTag = null;
       this.buffering = false;
+      this.unavailable = false;
       this.sequence = 0;
       this.lastPresentedKey = '';
       this.lastTick = null;
@@ -382,6 +384,7 @@
     async start(timelineId, { onUpdate, onError } = {}) {
       this.stop();
       this.stopped = false;
+      this.unavailable = false;
       this.timelineId = timelineId;
       this.onUpdate = onUpdate || null;
       this.onError = onError || null;
@@ -457,7 +460,27 @@
       }
       this.chunks.clear();
       this.loading.clear();
+      this.chunkBackoff.clear();
+      this.unavailable = false;
       this.lastTick = null;
+    }
+
+    haltUnavailable(message) {
+      if (this.unavailable) {
+        return;
+      }
+      this.unavailable = true;
+      this.paused = true;
+      this.buffering = false;
+      if (this.pollTimer !== null) {
+        clearTimeout(this.pollTimer);
+        this.pollTimer = null;
+      }
+      this.present(true);
+      this.onError?.(
+        message ||
+          'Replay processing stopped or this match is no longer cached. Return to the lobby to try again.',
+      );
     }
 
     async fetchManifest() {
@@ -466,7 +489,9 @@
         { cache: 'no-store', signal: AbortSignal.timeout(10000) },
       );
       if (!response.ok) {
-        throw new Error(await response.text());
+        const err = new Error(await response.text());
+        err.status = response.status;
+        throw err;
       }
       const next = await response.json();
       this.manifest = next;
@@ -496,31 +521,43 @@
       }
     }
 
-    scheduleManifestPoll() {
-      if (this.stopped) {
+    scheduleManifestPoll(delayMs = 1200) {
+      if (this.stopped || this.unavailable) {
         return;
       }
       this.pollTimer = setTimeout(async () => {
-        if (this.stopped) {
+        if (this.stopped || this.unavailable) {
           return;
         }
         try {
           const m = await this.fetchManifest();
           this.notifyProgress();
+          if (m.status === 'error') {
+            this.haltUnavailable(
+              m.error ||
+                'Replay processing failed. Return to the lobby to try again.',
+            );
+            return;
+          }
           if (this.buffering && this.currentChunkIndex + 1 < m.chunks.length) {
             this.buffering = false;
             this.prefetch(this.currentChunkIndex + 1);
           }
           if (m.status === 'baking' || m.status === 'starting') {
-            this.scheduleManifestPoll();
+            this.scheduleManifestPoll(1200);
           }
         } catch (error) {
-          if (!this.stopped) {
-            this.onError?.(String(error));
-            this.scheduleManifestPoll();
+          if (this.stopped) {
+            return;
           }
+          if (error?.status === 404 || error?.status === 410) {
+            this.haltUnavailable();
+            return;
+          }
+          this.onError?.(String(error));
+          this.scheduleManifestPoll(3000);
         }
-      }, 1200);
+      }, delayMs);
     }
 
     notifyProgress() {
@@ -552,9 +589,12 @@
           { signal: AbortSignal.timeout(20000) },
         );
         if (!res.ok) {
-          throw new Error(`Chunk ${index} unavailable`);
+          const err = new Error(`Chunk ${index} unavailable`);
+          err.status = res.status;
+          throw err;
         }
         const decoded = decodeChunk(await res.json());
+        this.chunkBackoff.delete(index);
         this.chunks.set(index, decoded);
         while (this.chunks.size > MAX_CACHED_CHUNKS) {
           const oldestKey = this.chunks.keys().next().value;
@@ -564,20 +604,30 @@
           this.chunks.delete(oldestKey);
         }
         return decoded;
-      })().finally(() => {
-        this.loading.delete(index);
-      });
+      })()
+        .catch((err) => {
+          this.chunkBackoff.set(index, Date.now() + 2000);
+          if (err?.status === 404 || err?.status === 410) {
+            this.haltUnavailable();
+          }
+          throw err;
+        })
+        .finally(() => {
+          this.loading.delete(index);
+        });
       this.loading.set(index, promise);
       return promise;
     }
 
     prefetch(index) {
       if (
+        this.unavailable ||
         !this.manifest ||
         index < 0 ||
         index >= this.manifest.chunks.length ||
         this.chunks.has(index) ||
-        this.loading.has(index)
+        this.loading.has(index) ||
+        (this.chunkBackoff.get(index) || 0) > Date.now()
       ) {
         return;
       }
@@ -737,7 +787,7 @@
       }
       const dt = Math.min(0.25, Math.max(0, (now - this.lastTick) / 1000));
       this.lastTick = now;
-      if (this.paused || !this.manifest?.chunks.length) {
+      if (this.paused || this.unavailable || !this.manifest?.chunks.length) {
         return;
       }
       const chunk = this.chunks.get(this.currentChunkIndex);
@@ -794,11 +844,18 @@
             this.prefetch(this.currentChunkIndex + 1);
           } else {
             this.buffering = true;
-            this.loadChunk(this.currentChunkIndex + 1)
-              .then(() => {
-                this.buffering = false;
-              })
-              .catch((err) => this.onError?.(String(err)));
+            const targetIdx = this.currentChunkIndex + 1;
+            if ((this.chunkBackoff.get(targetIdx) || 0) <= Date.now()) {
+              this.loadChunk(targetIdx)
+                .then(() => {
+                  this.buffering = false;
+                })
+                .catch((err) => {
+                  if (!this.unavailable) {
+                    this.onError?.(String(err));
+                  }
+                });
+            }
             this.present(true);
             return;
           }

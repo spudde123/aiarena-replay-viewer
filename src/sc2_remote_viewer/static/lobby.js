@@ -249,7 +249,7 @@
           : data.phase === 'closing'
             ? 'Finishing up and closing SC2…'
             : data.phase === 'error'
-              ? 'Replay engine cleanup failed. An operator must restart the server.'
+              ? 'The replay engine got stuck and the queue is paused until the site owner restarts the server.'
               : 'Pick a ready match below or queue a new replay to process.',
     );
     const bar = $('bake-progress');

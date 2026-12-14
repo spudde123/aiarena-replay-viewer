@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from stat import S_ISREG
 
-from .baker import DEFAULT_BAKE_STEP
+from .baker import DEFAULT_BAKE_STEP, DEFAULT_BAKE_TIMEOUT
 from .lobby import Lobby
 from .timeline import TimelineStore, local_timeline_id
 
@@ -86,7 +86,7 @@ class LocalLobby(Lobby):
         *,
         step: int = DEFAULT_BAKE_STEP,
         player: int = 0,
-        bake_timeout: float = 300,
+        bake_timeout: float = DEFAULT_BAKE_TIMEOUT,
     ):
         super().__init__(
             catalog,

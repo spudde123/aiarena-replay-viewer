@@ -5,12 +5,14 @@ import contextlib
 import logging
 import time
 
+from .errors import ProcessingTimeoutError
 from .timeline import CHUNK_LOOPS, ChunkBuilder, TimelineStore, local_timeline_id
 
 log = logging.getLogger(__name__)
 
 BAKE_STEPS = (1, 2, 4, 8, 16)
 DEFAULT_BAKE_STEP = 8
+DEFAULT_BAKE_TIMEOUT = 900
 
 
 class BakeJob:
@@ -27,7 +29,7 @@ class BakeJob:
         source: str = "local",
         step: int = DEFAULT_BAKE_STEP,
         player: int = 0,
-        timeout: float = 300,
+        timeout: float = DEFAULT_BAKE_TIMEOUT,
     ):
         if isinstance(step, bool) or step not in BAKE_STEPS:
             raise ValueError("Bake step must be one of 1, 2, 4, 8, 16")
@@ -101,8 +103,10 @@ class BakeJob:
             try:
                 while True:
                     if time.monotonic() - started >= self.timeout:
-                        raise TimeoutError(
-                            "Replay baking exceeded its wall-clock limit"
+                        raise ProcessingTimeoutError(
+                            f"Replay baking exceeded its {int(self.timeout)}s wall-clock limit",
+                            user_message="This replay took too long to process and timed out.",
+                            category="timeout",
                         )
                     sample, ended = await self.adapter.observe()
                     if sample is not None and sample.scene is not None:
@@ -187,7 +191,7 @@ class SingleMatchRunner:
         *,
         step: int = DEFAULT_BAKE_STEP,
         player: int = 0,
-        bake_timeout: float = 300,
+        bake_timeout: float = DEFAULT_BAKE_TIMEOUT,
     ):
         self.path = path
         self.adapter_factory = adapter_factory
