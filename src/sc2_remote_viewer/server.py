@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import re
 import time
+from collections.abc import Sequence
 from functools import lru_cache
 from html import escape
 from pathlib import Path
@@ -14,7 +15,7 @@ from aiohttp.web_log import AccessLogger
 from .clips import ClipStore, validate_camera
 from .demo import populate_demo_timeline
 from .local_replays import LocalLobby
-from .timeline import TimelineStore, valid_timeline_id
+from .timeline import TimelineStore, arena_timeline_id, valid_timeline_id
 
 STATIC = Path(__file__).parent / "static"
 BROWSER_ASSETS = frozenset(
@@ -27,6 +28,7 @@ BROWSER_ASSETS = frozenset(
         "tactical.bundle.js",
         "lobby.js",
         "clips.js",
+        "embed.js",
     }
 )
 
@@ -101,6 +103,39 @@ def _apply_page_metadata(
     return page.replace("<!-- public-sharing-url -->", sharing_url)
 
 
+def mark_embed(request, page: str, control_origins: Sequence[str] = ()) -> str:
+    if request.query.get("embed") != "1":
+        return page
+    body = '<body class="embed"'
+    if control_origins:
+        origins = escape(" ".join(control_origins), quote=True)
+        body += f' data-control-origins="{origins}"'
+    return page.replace("<body>", body + ">", 1)
+
+
+def embed_waiting_page(
+    match_id: str, tid: str, message: str | None, *, poll: bool = True
+) -> str:
+    heading = "Preparing replay…" if poll else "Replay unavailable"
+    default_detail = "Queued for processing." if poll else "Replay unavailable."
+    detail = escape(message or default_detail)
+    script = '<script src="/embed.js"></script>' if poll else ""
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        f'<meta name="color-scheme" content="dark"><title>{heading}</title>'
+        '<link rel="stylesheet" href="/style.css"></head>'
+        f'<body class="embed" data-embed-timeline="{escape(tid, quote=True)}" '
+        f'data-embed-match="{escape(match_id, quote=True)}">'
+        '<main class="shell"><section class="stage panel"><div class="viewport">'
+        '<div class="scene-empty">'
+        '<span class="empty-orbit" aria-hidden="true">◈</span>'
+        f'<h2 id="embed-title">{heading}</h2>'
+        f'<p id="embed-detail">{detail}</p></div></div></section></main>'
+        f"{script}</body></html>"
+    )
+
+
 def create_app(
     *,
     store: TimelineStore | None = None,
@@ -108,8 +143,23 @@ def create_app(
     runner=None,
     default_timeline: str | None = None,
     public_origin=None,
+    frame_ancestors: Sequence[str] = (),
     clip_dir=None,
 ):
+    for ancestor in frame_ancestors:
+        if (
+            not isinstance(ancestor, str)
+            or not ancestor
+            or any(ch.isspace() or ch in ";,'\"\\" for ch in ancestor)
+        ):
+            raise ValueError(f"Invalid frame-ancestors entry: {ancestor!r}")
+    ancestors = " ".join(frame_ancestors) if frame_ancestors else "'none'"
+    csp = (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; connect-src 'self'; "
+        f"frame-ancestors {ancestors}; base-uri 'none'; form-action 'self'"
+    )
+
     if store is None:
         if lobby is not None:
             store = lobby.store
@@ -127,7 +177,7 @@ def create_app(
             {
                 "X-Content-Type-Options": "nosniff",
                 "Referrer-Policy": "no-referrer",
-                "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+                "Content-Security-Policy": csp,
             }
         )
         return response
@@ -276,9 +326,60 @@ def create_app(
                 "<!-- public-sharing-url -->", sharing_tags(f"/watch/{tid}")
             )
         return web.Response(
-            text=version_assets(page),
+            text=version_assets(mark_embed(request, page, frame_ancestors)),
             content_type="text/html",
             headers={"Cache-Control": "no-cache"},
+        )
+
+    async def embed_match(request):
+        if not lobby or isinstance(lobby, LocalLobby):
+            raise web.HTTPNotFound()
+        raw = request.match_info["match_id"]
+        try:
+            match_id = lobby.id_validator(raw)
+        except (ValueError, TypeError) as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from exc
+        embed_headers = {
+            "Cache-Control": "no-store",
+            "X-Robots-Tag": "noindex, nofollow",
+        }
+        existing = lobby.store.find_by_match(
+            match_id, step=lobby.step, player=lobby.player
+        )
+        if existing is not None:
+            lobby.store.touch(existing["timeline_id"])
+            raise web.HTTPFound(
+                f"/watch/{existing['timeline_id']}?embed=1",
+                headers=embed_headers,
+            )
+        tid = arena_timeline_id(match_id, lobby.step, lobby.player)
+        message = None
+        try:
+            if not submissions.allow():
+                raise web.HTTPTooManyRequests(
+                    text="Too many requests; try again shortly"
+                )
+            result = lobby.request(match_id)
+            if result.get("timeline_id"):
+                raise web.HTTPFound(
+                    f"/watch/{result['timeline_id']}?embed=1",
+                    headers=embed_headers,
+                )
+        except ValueError as exc:
+            message = str(exc)
+            if "already queued" not in message:
+                return web.Response(
+                    text=version_assets(
+                        embed_waiting_page(match_id, tid, message, poll=False)
+                    ),
+                    content_type="text/html",
+                    status=409,
+                    headers=embed_headers,
+                )
+        return web.Response(
+            text=version_assets(embed_waiting_page(match_id, tid, message, poll=True)),
+            content_type="text/html",
+            headers=embed_headers,
         )
 
     async def create_clip(request):
@@ -453,6 +554,7 @@ def create_app(
             "lobby.html",
             "lobby.js",
             "clips.js",
+            "embed.js",
             "timeline.js",
             "app.js",
             "panels.js",
@@ -467,6 +569,8 @@ def create_app(
             raise web.HTTPNotFound()
         if name in {"index.html", "lobby.html"}:
             page = (STATIC / name).read_text(encoding="utf-8")
+            if name == "index.html":
+                page = mark_embed(request, page)
             path = "/watch" if lobby and name == "index.html" else "/"
             return web.Response(
                 text=version_assets(
@@ -487,6 +591,7 @@ def create_app(
     app.router.add_post("/clips", create_clip)
     app.router.add_get("/clips/{clip_id}/data", clip_data)
     app.router.add_get("/clips/{clip_id}", clip_page)
+    app.router.add_get("/embed/{match_id}", embed_match)
     app.router.add_get("/watch/{timeline_id}", watch_page)
     app.router.add_get("/watch", watch_page)
     app.router.add_get("/status", status)

@@ -32,7 +32,17 @@ def launch(monkeypatch):
     return SimpleNamespace(adapters=adapters, apps=apps, runs=runs)
 
 
-def test_deployment_service_command_uses_valid_cli_options():
+@pytest.mark.parametrize(
+    "embed_args,expected",
+    [
+        ("", []),
+        (
+            " --embed-origin https://pi.example --embed-origin http://127.0.0.1:8799",
+            ["https://pi.example", "http://127.0.0.1:8799"],
+        ),
+    ],
+)
+def test_deployment_service_command_uses_valid_cli_options(embed_args, expected):
     script = (Path(__file__).parents[1] / "scripts/deploy-systemd.sh").read_text()
     template = next(
         line.removeprefix("ExecStart=")
@@ -48,6 +58,7 @@ def test_deployment_service_command_uses_valid_cli_options():
         TIMELINE_CACHE_MB="500",
         BAKE_STEP="8",
         BAKE_TIMEOUT_SECONDS="900",
+        EMBED_ARGS=embed_args,
     )
     args = cli.build_parser().parse_args(shlex.split(command)[1:])
     assert args.command == "arena" and args.sc2 == Path("/opt/StarCraftII")
@@ -56,6 +67,7 @@ def test_deployment_service_command_uses_valid_cli_options():
         and args.timeline_cache_mb == 500
         and args.bake_step == 8
         and args.bake_timeout_seconds == 900
+        and args.embed_origin == expected
     )
 
 
@@ -91,6 +103,10 @@ def test_demo_only_needs_common_web_options(launch):
             "8099",
             "--public-origin",
             "https://watch.example",
+            "--embed-origin",
+            "https://pi.example",
+            "--embed-origin",
+            "http://127.0.0.1:8799",
         ]
     )
     options = launch.apps[0]
@@ -100,6 +116,10 @@ def test_demo_only_needs_common_web_options(launch):
     assert options["clip_dir"] is None
     assert not launch.adapters
     assert options["public_origin"] == "https://watch.example"
+    assert options["frame_ancestors"] == [
+        "https://pi.example",
+        "http://127.0.0.1:8799",
+    ]
     assert launch.runs[0]["host"] == "0.0.0.0" and launch.runs[0]["port"] == 8099
 
 
@@ -278,6 +298,18 @@ def test_missing_paths_and_mode_specific_options_are_rejected(launch, args):
                 "https://watch.example:99999",
             ],
             "--public-origin must be an origin",
+        ),
+        (
+            "--embed-origin",
+            [
+                "https://pi.example/",
+                "https://pi.example/path",
+                "https://pi.example:99999",
+                "https://pi.example;script-src *",
+                "https://pi.example extra",
+                "ftp://pi.example",
+            ],
+            "--embed-origin must be an origin",
         ),
     ],
 )

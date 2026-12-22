@@ -237,3 +237,61 @@ async def test_lobby_separates_arena_sc2_timeout_and_storage_errors(tmp_path):
         assert "No space" not in by_id["15"]["error"]
     finally:
         await lobby.close()
+
+
+async def test_embed_match_queues_redirects_and_reports_errors(tmp_path):
+    store = TimelineStore(tmp_path / "timelines")
+    lobby = Lobby(
+        FakeArena(tmp_path),
+        lambda p, k: FakeAdapter(total_loops=64),
+        store,
+        "clear-secret",
+        end_match_secret_word="stop-secret",
+        step=8,
+    )
+    async with TestClient(TestServer(create_app(lobby=lobby))) as http:
+        for bad in ("abc", "0", "clear-secret", "stop-secret"):
+            assert (await http.get(f"/embed/{bad}")).status == 400
+
+        res = await http.get("/embed/101")
+        assert res.status == 200
+        assert res.headers["Cache-Control"] == "no-store"
+        assert res.headers["X-Robots-Tag"] == "noindex, nofollow"
+        body = await res.text()
+        assert 'data-embed-timeline="a101_s8_p0"' in body
+        assert 'data-embed-match="101"' in body
+        assert "/embed.js?v=" in body
+
+        # Re-requesting while queued/active returns the 200 waiting page, not 409.
+        again = await http.get("/embed/101")
+        assert again.status == 200
+        assert "/embed.js?v=" in await again.text()
+
+        await until(lambda: len(store.entries) == 1 and lobby.phase == "idle")
+        hit = await http.get("/embed/101", allow_redirects=False)
+        assert hit.status == 302
+        assert hit.headers["Location"] == "/watch/a101_s8_p0?embed=1"
+        assert hit.headers["Cache-Control"] == "no-store"
+        assert hit.headers["X-Robots-Tag"] == "noindex, nofollow"
+
+    full_store = TimelineStore(tmp_path / "full_timelines")
+    full_lobby = Lobby(
+        FakeArena(tmp_path),
+        lambda p, k: FakeAdapter(total_loops=5000, slow=True),
+        full_store,
+        "clear-secret",
+        step=8,
+    )
+    async with TestClient(TestServer(create_app(lobby=full_lobby))) as http:
+        full_lobby.request("200")
+        await until(lambda: full_lobby.phase == "baking")
+        for mid in ("201", "202", "203", "204", "205"):
+            full_lobby.request(mid)
+
+        full_res = await http.get("/embed/999")
+        assert full_res.status == 409
+        assert full_res.headers["Cache-Control"] == "no-store"
+        assert full_res.headers["X-Robots-Tag"] == "noindex, nofollow"
+        full_body = await full_res.text()
+        assert "queue is full" in full_body
+        assert "/embed.js" not in full_body

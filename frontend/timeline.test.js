@@ -254,6 +254,51 @@ test('compact-v1 details expand with current unit position and filter roster cle
   assert.equal(roster.items[0].tag, '10');
 });
 
+test('TimelinePlayer paused seeks snap to decoded captures and a newer seek wins', async () => {
+  const presented = [];
+  const context = vm.createContext({
+    window: {
+      TacticalView: {
+        presentTimeline: (packet) => presented.push(packet.state),
+      },
+    },
+  });
+  vm.runInContext(source, context);
+  const player = context.window.TimelinePlayer;
+  player.timelineId = 'demo';
+  player.manifest = {
+    status: 'ready',
+    buffered_loops: 32,
+    chunks: [{ start_loop: 0 }, { start_loop: 16 }],
+  };
+  const frame = (index) => ({
+    frame_id: index + 1,
+    game_loop: index * 8,
+    units: [],
+  });
+  const early = { frames: [frame(0), frame(1)] };
+  const late = { frames: [frame(2), frame(3)] };
+  player.chunks.set(0, early);
+  player.chunks.set(1, late);
+  const delayed = Promise.withResolvers();
+  player.loadChunk = (index) => (index === 1 ? delayed.promise : early);
+  const superseded = player.seekLoop(19);
+  const result = await player.seekLoop(9, { pause: true });
+  delayed.resolve(late);
+  assert.equal(await superseded, undefined);
+  assert.equal(player.playheadLoop, 9);
+  assert.equal(result.game_loop, 8);
+  assert.equal(result.frame_id, 2);
+  assert.equal(result.paused, true);
+  assert.deepEqual(presented, [result]);
+
+  const cancel = new AbortController();
+  const aborted = player.seekLoop(24, { pause: true, signal: cancel.signal });
+  cancel.abort();
+  assert.equal(await aborted, undefined);
+  assert.deepEqual(presented, [result]);
+});
+
 test('TimelinePlayer halts cleanly on 404 chunk or manifest without retrying in a storm', async () => {
   const requests = [];
   const errors = [];

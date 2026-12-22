@@ -7,10 +7,16 @@ const source = readFileSync(
   'utf8',
 );
 
-export function viewer() {
+export function viewer({
+  controlOrigins,
+  parent,
+  timeline = {},
+  path = '/watch/demo',
+} = {}) {
   const elements = new Map();
   const sent = [];
   const listeners = new Map();
+  const documentListeners = new Map();
   const element = (selector) => {
     if (!elements.has(selector)) {
       elements.set(selector, {
@@ -35,8 +41,17 @@ export function viewer() {
     document: {
       querySelector: element,
       querySelectorAll: () => [],
-      addEventListener() {},
+      addEventListener(name, handler) {
+        if (!documentListeners.has(name)) {
+          documentListeners.set(name, new Set());
+        }
+        documentListeners.get(name).add(handler);
+      },
+      removeEventListener(name, handler) {
+        documentListeners.get(name)?.delete(handler);
+      },
       body: {
+        dataset: { controlOrigins },
         classList: {
           toggle: () => true,
         },
@@ -55,11 +70,12 @@ export function viewer() {
         command(type, values = {}) {
           sent.push({ type, ...values });
         },
+        ...timeline,
       },
     },
     location: {
       search: '',
-      pathname: '/watch/demo',
+      pathname: path,
       protocol: 'http:',
       host: 'test',
       replace() {},
@@ -67,13 +83,16 @@ export function viewer() {
     },
     sent,
     fetch: () => new Promise(() => {}),
+    AbortController,
     AbortSignal,
+    URL,
     URLSearchParams,
     ReplayPanels: { time: () => '', render() {}, layout() {} },
     setInterval() {},
     setTimeout() {},
     clearTimeout() {},
   });
+  context.window.parent = parent ?? context.window;
   vm.runInContext(source, context);
   vm.runInContext(
     `state={session_id:'demo',state:'running',paused:false,speed:1};
@@ -84,6 +103,11 @@ export function viewer() {
     element,
     sent,
     listeners,
+    present(detail) {
+      for (const handler of documentListeners.get('scene-presented') ?? []) {
+        handler({ detail });
+      }
+    },
     run: (script) => vm.runInContext(script, context),
   };
 }

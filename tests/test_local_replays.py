@@ -279,3 +279,12 @@ async def test_refresh_does_not_follow_a_replaced_root_or_list_symlinks(tmp_path
     with pytest.raises(ValueError, match="unavailable"):
         await manager.refresh_catalog()
     assert catalog.public() == before
+
+
+async def test_local_lobby_disables_arena_embed_route(tmp_path):
+    replays_dir = tmp_path / "replays"
+    replays_dir.mkdir()
+    store = TimelineStore(tmp_path / "timelines")
+    manager = LocalLobby(catalog_in(replays_dir), lambda p, k: FakeAdapter(16), store)
+    async with TestClient(TestServer(create_app(lobby=manager))) as http:
+        assert (await http.get("/embed/123")).status == 404

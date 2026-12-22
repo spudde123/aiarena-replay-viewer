@@ -1863,6 +1863,13 @@ tbody th:first-child {
 .theater .viewport {
   height: calc(100dvh - 150px);
 }
+.embed .skip-link,
+.embed .app-header {
+  display: none;
+}
+.embed .shell {
+  padding: 10px 12px 0;
+}
 .stage:fullscreen {
   display: flex;
   flex-direction: column;
