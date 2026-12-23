@@ -3,1078 +3,131 @@
   "authoring": "Original procedural low-poly miniatures authored in Blender; no game assets",
   "front_axis": "+X",
   "models": [
-    {
-      "name": "SCV",
-      "node": "Asset_SCV",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 202
-    },
-    {
-      "name": "MULE",
-      "node": "Asset_MULE",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 276
-    },
-    {
-      "name": "Marine",
-      "node": "Asset_Marine",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 280
-    },
-    {
-      "name": "Marauder",
-      "node": "Asset_Marauder",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 236
-    },
-    {
-      "name": "Reaper",
-      "node": "Asset_Reaper",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 252
-    },
-    {
-      "name": "Ghost",
-      "node": "Asset_Ghost",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 172
-    },
-    {
-      "name": "Hellion",
-      "node": "Asset_Hellion",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 204
-    },
-    {
-      "name": "Hellbat",
-      "node": "Asset_Hellbat",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 192
-    },
-    {
-      "name": "WidowMine",
-      "node": "Asset_WidowMine",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 336
-    },
-    {
-      "name": "SiegeTank",
-      "node": "Asset_SiegeTank",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 236
-    },
-    {
-      "name": "SiegeTankSieged",
-      "node": "Asset_SiegeTankSieged",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 396
-    },
-    {
-      "name": "Cyclone",
-      "node": "Asset_Cyclone",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 352
-    },
-    {
-      "name": "Thor",
-      "node": "Asset_Thor",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 188
-    },
-    {
-      "name": "VikingFighter",
-      "node": "Asset_VikingFighter",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 88
-    },
-    {
-      "name": "VikingAssault",
-      "node": "Asset_VikingAssault",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 168
-    },
-    {
-      "name": "Medivac",
-      "node": "Asset_Medivac",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 312
-    },
-    {
-      "name": "Liberator",
-      "node": "Asset_Liberator",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 248
-    },
-    {
-      "name": "LiberatorAG",
-      "node": "Asset_LiberatorAG",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 384
-    },
-    {
-      "name": "Raven",
-      "node": "Asset_Raven",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 124
-    },
-    {
-      "name": "Banshee",
-      "node": "Asset_Banshee",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 352
-    },
-    {
-      "name": "Battlecruiser",
-      "node": "Asset_Battlecruiser",
-      "race": "Terran",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 256
-    },
-    {
-      "name": "CommandCenter",
-      "node": "Asset_CommandCenter",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 5,
-      "triangles": 160
-    },
-    {
-      "name": "OrbitalCommand",
-      "node": "Asset_OrbitalCommand",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 5,
-      "triangles": 256
-    },
-    {
-      "name": "PlanetaryFortress",
-      "node": "Asset_PlanetaryFortress",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 5,
-      "triangles": 200
-    },
-    {
-      "name": "Barracks",
-      "node": "Asset_Barracks",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 96
-    },
-    {
-      "name": "Factory",
-      "node": "Asset_Factory",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 148
-    },
-    {
-      "name": "Starport",
-      "node": "Asset_Starport",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 180
-    },
-    {
-      "name": "EngineeringBay",
-      "node": "Asset_EngineeringBay",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 188
-    },
-    {
-      "name": "Armory",
-      "node": "Asset_Armory",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 176
-    },
-    {
-      "name": "FusionCore",
-      "node": "Asset_FusionCore",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 272
-    },
-    {
-      "name": "GhostAcademy",
-      "node": "Asset_GhostAcademy",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 108
-    },
-    {
-      "name": "Bunker",
-      "node": "Asset_Bunker",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 96
-    },
-    {
-      "name": "Refinery",
-      "node": "Asset_Refinery",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 176
-    },
-    {
-      "name": "SupplyDepot",
-      "node": "Asset_SupplyDepot",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 48
-    },
-    {
-      "name": "TechLab",
-      "node": "Asset_TechLab",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 104
-    },
-    {
-      "name": "Reactor",
-      "node": "Asset_Reactor",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 80
-    },
-    {
-      "name": "MissileTurret",
-      "node": "Asset_MissileTurret",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 80
-    },
-    {
-      "name": "SensorTower",
-      "node": "Asset_SensorTower",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 156
-    },
-    {
-      "name": "Drone",
-      "node": "Asset_Drone",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 388
-    },
-    {
-      "name": "Overlord",
-      "node": "Asset_Overlord",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 434
-    },
-    {
-      "name": "Overseer",
-      "node": "Asset_Overseer",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 482
-    },
-    {
-      "name": "Zergling",
-      "node": "Asset_Zergling",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 346
-    },
-    {
-      "name": "Baneling",
-      "node": "Asset_Baneling",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 292
-    },
-    {
-      "name": "Roach",
-      "node": "Asset_Roach",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 500
-    },
-    {
-      "name": "Ravager",
-      "node": "Asset_Ravager",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 492
-    },
-    {
-      "name": "Hydralisk",
-      "node": "Asset_Hydralisk",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 236
-    },
-    {
-      "name": "Lurker",
-      "node": "Asset_Lurker",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 444
-    },
-    {
-      "name": "Queen",
-      "node": "Asset_Queen",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 420
-    },
-    {
-      "name": "Infestor",
-      "node": "Asset_Infestor",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 588
-    },
-    {
-      "name": "SwarmHost",
-      "node": "Asset_SwarmHost",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 488
-    },
-    {
-      "name": "Ultralisk",
-      "node": "Asset_Ultralisk",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 480
-    },
-    {
-      "name": "Mutalisk",
-      "node": "Asset_Mutalisk",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 218
-    },
-    {
-      "name": "Corruptor",
-      "node": "Asset_Corruptor",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 284
-    },
-    {
-      "name": "BroodLord",
-      "node": "Asset_BroodLord",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 200
-    },
-    {
-      "name": "Viper",
-      "node": "Asset_Viper",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 212
-    },
-    {
-      "name": "Broodling",
-      "node": "Asset_Broodling",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 376
-    },
-    {
-      "name": "Locust",
-      "node": "Asset_Locust",
-      "race": "Zerg",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 456
-    },
-    {
-      "name": "Hatchery",
-      "node": "Asset_Hatchery",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 5,
-      "triangles": 440
-    },
-    {
-      "name": "Lair",
-      "node": "Asset_Lair",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 5,
-      "triangles": 508
-    },
-    {
-      "name": "Hive",
-      "node": "Asset_Hive",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 5,
-      "triangles": 564
-    },
-    {
-      "name": "SpawningPool",
-      "node": "Asset_SpawningPool",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 292
-    },
-    {
-      "name": "EvolutionChamber",
-      "node": "Asset_EvolutionChamber",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 290
-    },
-    {
-      "name": "RoachWarren",
-      "node": "Asset_RoachWarren",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 204
-    },
-    {
-      "name": "BanelingNest",
-      "node": "Asset_BanelingNest",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 356
-    },
-    {
-      "name": "HydraliskDen",
-      "node": "Asset_HydraliskDen",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 236
-    },
-    {
-      "name": "LurkerDen",
-      "node": "Asset_LurkerDen",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 320
-    },
-    {
-      "name": "InfestationPit",
-      "node": "Asset_InfestationPit",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 432
-    },
-    {
-      "name": "UltraliskCavern",
-      "node": "Asset_UltraliskCavern",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 244
-    },
-    {
-      "name": "NydusNetwork",
-      "node": "Asset_NydusNetwork",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 244
-    },
-    {
-      "name": "NydusCanal",
-      "node": "Asset_NydusCanal",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 628
-    },
-    {
-      "name": "Extractor",
-      "node": "Asset_Extractor",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 412
-    },
-    {
-      "name": "Spire",
-      "node": "Asset_Spire",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 260
-    },
-    {
-      "name": "GreaterSpire",
-      "node": "Asset_GreaterSpire",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 276
-    },
-    {
-      "name": "SpineCrawler",
-      "node": "Asset_SpineCrawler",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 298
-    },
-    {
-      "name": "SporeCrawler",
-      "node": "Asset_SporeCrawler",
-      "race": "Zerg",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 374
-    },
-    {
-      "name": "Probe",
-      "node": "Asset_Probe",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 56
-    },
-    {
-      "name": "Zealot",
-      "node": "Asset_Zealot",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 124
-    },
-    {
-      "name": "Stalker",
-      "node": "Asset_Stalker",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 248
-    },
-    {
-      "name": "Sentry",
-      "node": "Asset_Sentry",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 224
-    },
-    {
-      "name": "Adept",
-      "node": "Asset_Adept",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 204
-    },
-    {
-      "name": "HighTemplar",
-      "node": "Asset_HighTemplar",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 168
-    },
-    {
-      "name": "DarkTemplar",
-      "node": "Asset_DarkTemplar",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 118
-    },
-    {
-      "name": "Archon",
-      "node": "Asset_Archon",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 176
-    },
-    {
-      "name": "Immortal",
-      "node": "Asset_Immortal",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 404
-    },
-    {
-      "name": "Colossus",
-      "node": "Asset_Colossus",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 268
-    },
-    {
-      "name": "Disruptor",
-      "node": "Asset_Disruptor",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 280
-    },
-    {
-      "name": "Observer",
-      "node": "Asset_Observer",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 96
-    },
-    {
-      "name": "WarpPrism",
-      "node": "Asset_WarpPrism",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 52
-    },
-    {
-      "name": "WarpPrismPhasing",
-      "node": "Asset_WarpPrismPhasing",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 148
-    },
-    {
-      "name": "Phoenix",
-      "node": "Asset_Phoenix",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 124
-    },
-    {
-      "name": "VoidRay",
-      "node": "Asset_VoidRay",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 112
-    },
-    {
-      "name": "Oracle",
-      "node": "Asset_Oracle",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 228
-    },
-    {
-      "name": "Tempest",
-      "node": "Asset_Tempest",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 180
-    },
-    {
-      "name": "Carrier",
-      "node": "Asset_Carrier",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 224
-    },
-    {
-      "name": "Mothership",
-      "node": "Asset_Mothership",
-      "race": "Protoss",
-      "role": "unit",
-      "footprint": null,
-      "triangles": 72
-    },
-    {
-      "name": "Nexus",
-      "node": "Asset_Nexus",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 5,
-      "triangles": 136
-    },
-    {
-      "name": "Gateway",
-      "node": "Asset_Gateway",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 228
-    },
-    {
-      "name": "WarpGate",
-      "node": "Asset_WarpGate",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 276
-    },
-    {
-      "name": "CyberneticsCore",
-      "node": "Asset_CyberneticsCore",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 268
-    },
-    {
-      "name": "Forge",
-      "node": "Asset_Forge",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 220
-    },
-    {
-      "name": "TwilightCouncil",
-      "node": "Asset_TwilightCouncil",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 144
-    },
-    {
-      "name": "TemplarArchive",
-      "node": "Asset_TemplarArchive",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 172
-    },
-    {
-      "name": "RoboticsFacility",
-      "node": "Asset_RoboticsFacility",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 168
-    },
-    {
-      "name": "RoboticsBay",
-      "node": "Asset_RoboticsBay",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 364
-    },
-    {
-      "name": "Stargate",
-      "node": "Asset_Stargate",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 288
-    },
-    {
-      "name": "FleetBeacon",
-      "node": "Asset_FleetBeacon",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 268
-    },
-    {
-      "name": "Assimilator",
-      "node": "Asset_Assimilator",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 3,
-      "triangles": 236
-    },
-    {
-      "name": "Pylon",
-      "node": "Asset_Pylon",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 132
-    },
-    {
-      "name": "DarkShrine",
-      "node": "Asset_DarkShrine",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 92
-    },
-    {
-      "name": "PhotonCannon",
-      "node": "Asset_PhotonCannon",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 148
-    },
-    {
-      "name": "ShieldBattery",
-      "node": "Asset_ShieldBattery",
-      "race": "Protoss",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 320
-    },
-    {
-      "name": "AutoTurret",
-      "node": "Asset_AutoTurret",
-      "race": "Terran",
-      "role": "building",
-      "footprint": 2,
-      "triangles": 264
-    },
-    {
-      "name": "MineralField",
-      "node": "Asset_MineralField",
-      "race": "Neutral",
-      "role": "resource",
-      "footprint": [
-        2,
-        1
-      ],
-      "triangles": 166
-    },
-    {
-      "name": "RichMineralField",
-      "node": "Asset_RichMineralField",
-      "race": "Neutral",
-      "role": "resource",
-      "footprint": [
-        2,
-        1
-      ],
-      "triangles": 166
-    },
-    {
-      "name": "RockPile",
-      "node": "Asset_RockPile",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        2,
-        2
-      ],
-      "triangles": 204
-    },
-    {
-      "name": "RockPile6x6",
-      "node": "Asset_RockPile6x6",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        6,
-        6
-      ],
-      "triangles": 476
-    },
-    {
-      "name": "DebrisPile",
-      "node": "Asset_DebrisPile",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        2,
-        2
-      ],
-      "triangles": 260
-    },
-    {
-      "name": "DebrisPile6x6",
-      "node": "Asset_DebrisPile6x6",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        6,
-        6
-      ],
-      "triangles": 532
-    },
-    {
-      "name": "IcePile",
-      "node": "Asset_IcePile",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        2,
-        2
-      ],
-      "triangles": 220
-    },
-    {
-      "name": "IcePile6x6",
-      "node": "Asset_IcePile6x6",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        6,
-        6
-      ],
-      "triangles": 492
-    },
-    {
-      "name": "CollapsibleRockTower",
-      "node": "Asset_CollapsibleRockTower",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        2,
-        2
-      ],
-      "triangles": 360
-    },
-    {
-      "name": "CollapsibleTerranTower",
-      "node": "Asset_CollapsibleTerranTower",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        2,
-        2
-      ],
-      "triangles": 480
-    },
-    {
-      "name": "XelNagaTower",
-      "node": "Asset_XelNagaTower",
-      "race": "Neutral",
-      "role": "obstacle",
-      "footprint": [
-        2,
-        2
-      ],
-      "triangles": 400
-    },
-    {
-      "name": "VespeneGeyser",
-      "node": "Asset_VespeneGeyser",
-      "race": "Neutral",
-      "role": "resource",
-      "footprint": [
-        3,
-        3
-      ],
-      "triangles": 514
-    },
-    {
-      "name": "RichVespeneGeyser",
-      "node": "Asset_RichVespeneGeyser",
-      "race": "Neutral",
-      "role": "resource",
-      "footprint": [
-        3,
-        3
-      ],
-      "triangles": 514
-    }
+    {"name": "SCV", "node": "Asset_SCV", "race": "Terran", "role": "unit", "footprint": null, "triangles": 210, "fit": 2},
+    {"name": "MULE", "node": "Asset_MULE", "race": "Terran", "role": "unit", "footprint": null, "triangles": 156, "fit": 2},
+    {"name": "Marine", "node": "Asset_Marine", "race": "Terran", "role": "unit", "footprint": null, "triangles": 288, "fit": 2},
+    {"name": "Marauder", "node": "Asset_Marauder", "race": "Terran", "role": "unit", "footprint": null, "triangles": 252, "fit": 2},
+    {"name": "Reaper", "node": "Asset_Reaper", "race": "Terran", "role": "unit", "footprint": null, "triangles": 244, "fit": 2},
+    {"name": "Ghost", "node": "Asset_Ghost", "race": "Terran", "role": "unit", "footprint": null, "triangles": 252, "fit": 2},
+    {"name": "Hellion", "node": "Asset_Hellion", "race": "Terran", "role": "unit", "footprint": null, "triangles": 342, "fit": 2},
+    {"name": "Hellbat", "node": "Asset_Hellbat", "race": "Terran", "role": "unit", "footprint": null, "triangles": 264, "fit": 2},
+    {"name": "WidowMine", "node": "Asset_WidowMine", "race": "Terran", "role": "unit", "footprint": null, "triangles": 246, "fit": 2},
+    {"name": "SiegeTank", "node": "Asset_SiegeTank", "race": "Terran", "role": "unit", "footprint": null, "triangles": 172, "fit": 2},
+    {"name": "SiegeTankSieged", "node": "Asset_SiegeTankSieged", "race": "Terran", "role": "unit", "footprint": null, "triangles": 312, "fit": 2},
+    {"name": "Cyclone", "node": "Asset_Cyclone", "race": "Terran", "role": "unit", "footprint": null, "triangles": 372, "fit": 2},
+    {"name": "Thor", "node": "Asset_Thor", "race": "Terran", "role": "unit", "footprint": null, "triangles": 402, "fit": 2},
+    {"name": "VikingFighter", "node": "Asset_VikingFighter", "race": "Terran", "role": "unit", "footprint": null, "triangles": 198, "fit": 2},
+    {"name": "VikingAssault", "node": "Asset_VikingAssault", "race": "Terran", "role": "unit", "footprint": null, "triangles": 218, "fit": 2},
+    {"name": "Medivac", "node": "Asset_Medivac", "race": "Terran", "role": "unit", "footprint": null, "triangles": 384, "fit": 2},
+    {"name": "Liberator", "node": "Asset_Liberator", "race": "Terran", "role": "unit", "footprint": null, "triangles": 282, "fit": 2},
+    {"name": "LiberatorAG", "node": "Asset_LiberatorAG", "race": "Terran", "role": "unit", "footprint": null, "triangles": 272, "fit": 2},
+    {"name": "Raven", "node": "Asset_Raven", "race": "Terran", "role": "unit", "footprint": null, "triangles": 164, "fit": 2},
+    {"name": "Banshee", "node": "Asset_Banshee", "race": "Terran", "role": "unit", "footprint": null, "triangles": 370, "fit": 2},
+    {"name": "Battlecruiser", "node": "Asset_Battlecruiser", "race": "Terran", "role": "unit", "footprint": null, "triangles": 404, "fit": 2},
+    {"name": "CommandCenter", "node": "Asset_CommandCenter", "race": "Terran", "role": "building", "footprint": 5, "triangles": 286},
+    {"name": "OrbitalCommand", "node": "Asset_OrbitalCommand", "race": "Terran", "role": "building", "footprint": 5, "triangles": 354},
+    {"name": "PlanetaryFortress", "node": "Asset_PlanetaryFortress", "race": "Terran", "role": "building", "footprint": 5, "triangles": 416},
+    {"name": "Barracks", "node": "Asset_Barracks", "race": "Terran", "role": "building", "footprint": 3, "triangles": 124},
+    {"name": "Factory", "node": "Asset_Factory", "race": "Terran", "role": "building", "footprint": 3, "triangles": 296},
+    {"name": "Starport", "node": "Asset_Starport", "race": "Terran", "role": "building", "footprint": 3, "triangles": 236},
+    {"name": "EngineeringBay", "node": "Asset_EngineeringBay", "race": "Terran", "role": "building", "footprint": 3, "triangles": 192},
+    {"name": "Armory", "node": "Asset_Armory", "race": "Terran", "role": "building", "footprint": 3, "triangles": 300},
+    {"name": "FusionCore", "node": "Asset_FusionCore", "race": "Terran", "role": "building", "footprint": 3, "triangles": 348},
+    {"name": "GhostAcademy", "node": "Asset_GhostAcademy", "race": "Terran", "role": "building", "footprint": 3, "triangles": 206},
+    {"name": "Bunker", "node": "Asset_Bunker", "race": "Terran", "role": "building", "footprint": 3, "triangles": 240},
+    {"name": "Refinery", "node": "Asset_Refinery", "race": "Terran", "role": "building", "footprint": 3, "triangles": 480},
+    {"name": "SupplyDepot", "node": "Asset_SupplyDepot", "race": "Terran", "role": "building", "footprint": 2, "triangles": 124},
+    {"name": "TechLab", "node": "Asset_TechLab", "race": "Terran", "role": "building", "footprint": 2, "triangles": 122},
+    {"name": "Reactor", "node": "Asset_Reactor", "race": "Terran", "role": "building", "footprint": 2, "triangles": 324},
+    {"name": "MissileTurret", "node": "Asset_MissileTurret", "race": "Terran", "role": "building", "footprint": 2, "triangles": 216},
+    {"name": "SensorTower", "node": "Asset_SensorTower", "race": "Terran", "role": "building", "footprint": 2, "triangles": 260},
+    {"name": "AutoTurret", "node": "Asset_AutoTurret", "race": "Terran", "role": "building", "footprint": 2, "triangles": 244},
+    {"name": "Drone", "node": "Asset_Drone", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 302, "fit": 2},
+    {"name": "Overlord", "node": "Asset_Overlord", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 460, "fit": 2},
+    {"name": "Overseer", "node": "Asset_Overseer", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 360, "fit": 2},
+    {"name": "Zergling", "node": "Asset_Zergling", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 364, "fit": 2},
+    {"name": "Baneling", "node": "Asset_Baneling", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 372, "fit": 2},
+    {"name": "Roach", "node": "Asset_Roach", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 456, "fit": 2},
+    {"name": "Ravager", "node": "Asset_Ravager", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 418, "fit": 2},
+    {"name": "Hydralisk", "node": "Asset_Hydralisk", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 310, "fit": 2},
+    {"name": "Lurker", "node": "Asset_Lurker", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 278, "fit": 2},
+    {"name": "Queen", "node": "Asset_Queen", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 444, "fit": 2},
+    {"name": "Infestor", "node": "Asset_Infestor", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 444, "fit": 2},
+    {"name": "SwarmHost", "node": "Asset_SwarmHost", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 684, "fit": 2},
+    {"name": "Ultralisk", "node": "Asset_Ultralisk", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 526, "fit": 2},
+    {"name": "Mutalisk", "node": "Asset_Mutalisk", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 194, "fit": 2},
+    {"name": "Corruptor", "node": "Asset_Corruptor", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 254, "fit": 2},
+    {"name": "BroodLord", "node": "Asset_BroodLord", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 526, "fit": 2},
+    {"name": "Viper", "node": "Asset_Viper", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 290, "fit": 2},
+    {"name": "Broodling", "node": "Asset_Broodling", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 160, "fit": 2},
+    {"name": "Locust", "node": "Asset_Locust", "race": "Zerg", "role": "unit", "footprint": null, "triangles": 244, "fit": 2},
+    {"name": "Hatchery", "node": "Asset_Hatchery", "race": "Zerg", "role": "building", "footprint": 5, "triangles": 536},
+    {"name": "Lair", "node": "Asset_Lair", "race": "Zerg", "role": "building", "footprint": 5, "triangles": 586},
+    {"name": "Hive", "node": "Asset_Hive", "race": "Zerg", "role": "building", "footprint": 5, "triangles": 722},
+    {"name": "SpawningPool", "node": "Asset_SpawningPool", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 532},
+    {"name": "EvolutionChamber", "node": "Asset_EvolutionChamber", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 480},
+    {"name": "RoachWarren", "node": "Asset_RoachWarren", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 406},
+    {"name": "BanelingNest", "node": "Asset_BanelingNest", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 674},
+    {"name": "HydraliskDen", "node": "Asset_HydraliskDen", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 324},
+    {"name": "LurkerDen", "node": "Asset_LurkerDen", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 282},
+    {"name": "InfestationPit", "node": "Asset_InfestationPit", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 444},
+    {"name": "UltraliskCavern", "node": "Asset_UltraliskCavern", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 380},
+    {"name": "NydusNetwork", "node": "Asset_NydusNetwork", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 460},
+    {"name": "NydusCanal", "node": "Asset_NydusCanal", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 460},
+    {"name": "Extractor", "node": "Asset_Extractor", "race": "Zerg", "role": "building", "footprint": 3, "triangles": 494},
+    {"name": "Spire", "node": "Asset_Spire", "race": "Zerg", "role": "building", "footprint": 2, "triangles": 286},
+    {"name": "GreaterSpire", "node": "Asset_GreaterSpire", "race": "Zerg", "role": "building", "footprint": 2, "triangles": 354},
+    {"name": "SpineCrawler", "node": "Asset_SpineCrawler", "race": "Zerg", "role": "building", "footprint": 2, "triangles": 302},
+    {"name": "SporeCrawler", "node": "Asset_SporeCrawler", "race": "Zerg", "role": "building", "footprint": 2, "triangles": 518},
+    {"name": "Probe", "node": "Asset_Probe", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 120, "fit": 2},
+    {"name": "Zealot", "node": "Asset_Zealot", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 356, "fit": 2},
+    {"name": "Stalker", "node": "Asset_Stalker", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 284, "fit": 2},
+    {"name": "Sentry", "node": "Asset_Sentry", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 370, "fit": 2},
+    {"name": "Adept", "node": "Asset_Adept", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 368, "fit": 2},
+    {"name": "HighTemplar", "node": "Asset_HighTemplar", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 170, "fit": 2},
+    {"name": "DarkTemplar", "node": "Asset_DarkTemplar", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 192, "fit": 2},
+    {"name": "Archon", "node": "Asset_Archon", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 404, "fit": 2},
+    {"name": "Immortal", "node": "Asset_Immortal", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 516, "fit": 2},
+    {"name": "Colossus", "node": "Asset_Colossus", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 460, "fit": 2},
+    {"name": "Disruptor", "node": "Asset_Disruptor", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 384, "fit": 2},
+    {"name": "Observer", "node": "Asset_Observer", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 168, "fit": 2},
+    {"name": "WarpPrism", "node": "Asset_WarpPrism", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 76, "fit": 2},
+    {"name": "WarpPrismPhasing", "node": "Asset_WarpPrismPhasing", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 204, "fit": 2},
+    {"name": "Phoenix", "node": "Asset_Phoenix", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 126, "fit": 2},
+    {"name": "VoidRay", "node": "Asset_VoidRay", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 158, "fit": 2},
+    {"name": "Oracle", "node": "Asset_Oracle", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 228, "fit": 2},
+    {"name": "Tempest", "node": "Asset_Tempest", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 216, "fit": 2},
+    {"name": "Carrier", "node": "Asset_Carrier", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 264, "fit": 2},
+    {"name": "Mothership", "node": "Asset_Mothership", "race": "Protoss", "role": "unit", "footprint": null, "triangles": 426, "fit": 2},
+    {"name": "Nexus", "node": "Asset_Nexus", "race": "Protoss", "role": "building", "footprint": 5, "triangles": 176},
+    {"name": "Gateway", "node": "Asset_Gateway", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 260},
+    {"name": "WarpGate", "node": "Asset_WarpGate", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 352},
+    {"name": "CyberneticsCore", "node": "Asset_CyberneticsCore", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 358},
+    {"name": "Forge", "node": "Asset_Forge", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 160},
+    {"name": "TwilightCouncil", "node": "Asset_TwilightCouncil", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 160},
+    {"name": "TemplarArchive", "node": "Asset_TemplarArchive", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 288},
+    {"name": "RoboticsFacility", "node": "Asset_RoboticsFacility", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 284},
+    {"name": "RoboticsBay", "node": "Asset_RoboticsBay", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 364},
+    {"name": "Stargate", "node": "Asset_Stargate", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 432},
+    {"name": "FleetBeacon", "node": "Asset_FleetBeacon", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 400},
+    {"name": "Assimilator", "node": "Asset_Assimilator", "race": "Protoss", "role": "building", "footprint": 3, "triangles": 378},
+    {"name": "Pylon", "node": "Asset_Pylon", "race": "Protoss", "role": "building", "footprint": 2, "triangles": 252},
+    {"name": "DarkShrine", "node": "Asset_DarkShrine", "race": "Protoss", "role": "building", "footprint": 2, "triangles": 176},
+    {"name": "PhotonCannon", "node": "Asset_PhotonCannon", "race": "Protoss", "role": "building", "footprint": 2, "triangles": 272},
+    {"name": "ShieldBattery", "node": "Asset_ShieldBattery", "race": "Protoss", "role": "building", "footprint": 2, "triangles": 278},
+    {"name": "MineralField", "node": "Asset_MineralField", "race": "Neutral", "role": "resource", "footprint": [2, 1], "triangles": 166},
+    {"name": "RichMineralField", "node": "Asset_RichMineralField", "race": "Neutral", "role": "resource", "footprint": [2, 1], "triangles": 166},
+    {"name": "VespeneGeyser", "node": "Asset_VespeneGeyser", "race": "Neutral", "role": "resource", "footprint": [3, 3], "triangles": 746},
+    {"name": "RichVespeneGeyser", "node": "Asset_RichVespeneGeyser", "race": "Neutral", "role": "resource", "footprint": [3, 3], "triangles": 746},
+    {"name": "RockPile", "node": "Asset_RockPile", "race": "Neutral", "role": "obstacle", "footprint": [2, 2], "triangles": 220},
+    {"name": "RockPile6x6", "node": "Asset_RockPile6x6", "race": "Neutral", "role": "obstacle", "footprint": [6, 6], "triangles": 724},
+    {"name": "DebrisPile", "node": "Asset_DebrisPile", "race": "Neutral", "role": "obstacle", "footprint": [2, 2], "triangles": 132},
+    {"name": "DebrisPile6x6", "node": "Asset_DebrisPile6x6", "race": "Neutral", "role": "obstacle", "footprint": [6, 6], "triangles": 228},
+    {"name": "IcePile", "node": "Asset_IcePile", "race": "Neutral", "role": "obstacle", "footprint": [2, 2], "triangles": 134},
+    {"name": "IcePile6x6", "node": "Asset_IcePile6x6", "race": "Neutral", "role": "obstacle", "footprint": [6, 6], "triangles": 242},
+    {"name": "CollapsibleRockTower", "node": "Asset_CollapsibleRockTower", "race": "Neutral", "role": "obstacle", "footprint": [2, 2], "triangles": 428},
+    {"name": "CollapsibleTerranTower", "node": "Asset_CollapsibleTerranTower", "race": "Neutral", "role": "obstacle", "footprint": [2, 2], "triangles": 168},
+    {"name": "XelNagaTower", "node": "Asset_XelNagaTower", "race": "Neutral", "role": "obstacle", "footprint": [2, 2], "triangles": 236}
   ],
-  "aliases": {
-    "ObserverSiegeMode": "Observer",
-    "XelNagaHealingShrine": "XelNagaTower",
-    "HellionTank": "Hellbat",
-    "ThorAP": "Thor",
-    "LurkerMP": "Lurker",
-    "LurkerDenMP": "LurkerDen",
-    "LocustMP": "Locust",
-    "LocustMPFlying": "Locust",
-    "OverlordTransport": "Overlord",
-    "OverlordCocoon": "Overlord",
-    "TransportOverlordCocoon": "Overlord",
-    "OverseerOversightMode": "Overseer",
-    "BarracksTechLab": "TechLab",
-    "FactoryTechLab": "TechLab",
-    "StarportTechLab": "TechLab",
-    "BarracksReactor": "Reactor",
-    "FactoryReactor": "Reactor",
-    "StarportReactor": "Reactor",
-    "SpineCrawlerUprooted": "SpineCrawler",
-    "SporeCrawlerUprooted": "SporeCrawler",
-    "CommandCenterFlying": "CommandCenter",
-    "OrbitalCommandFlying": "OrbitalCommand",
-    "BarracksFlying": "Barracks",
-    "FactoryFlying": "Factory",
-    "StarportFlying": "Starport",
-    "RefineryRich": "Refinery",
-    "ExtractorRich": "Extractor",
-    "AssimilatorRich": "Assimilator",
-    "SpacePlatformGeyser": "VespeneGeyser",
-    "ProtossVespeneGeyser": "VespeneGeyser",
-    "PurifierVespeneGeyser": "VespeneGeyser",
-    "ShakurasVespeneGeyser": "VespeneGeyser"
-  }
+  "aliases": {"SpacePlatformGeyser": "VespeneGeyser", "ProtossVespeneGeyser": "VespeneGeyser", "PurifierVespeneGeyser": "VespeneGeyser", "ShakurasVespeneGeyser": "VespeneGeyser", "ObserverSiegeMode": "Observer", "XelNagaHealingShrine": "XelNagaTower", "HellionTank": "Hellbat", "ThorAP": "Thor", "LurkerMP": "Lurker", "LurkerDenMP": "LurkerDen", "LocustMP": "Locust", "LocustMPFlying": "Locust", "OverlordTransport": "Overlord", "OverlordCocoon": "Overlord", "TransportOverlordCocoon": "Overlord", "OverseerOversightMode": "Overseer", "BarracksTechLab": "TechLab", "FactoryTechLab": "TechLab", "StarportTechLab": "TechLab", "BarracksReactor": "Reactor", "FactoryReactor": "Reactor", "StarportReactor": "Reactor", "SpineCrawlerUprooted": "SpineCrawler", "SporeCrawlerUprooted": "SporeCrawler", "CommandCenterFlying": "CommandCenter", "OrbitalCommandFlying": "OrbitalCommand", "BarracksFlying": "Barracks", "FactoryFlying": "Factory", "StarportFlying": "Starport", "RefineryRich": "Refinery", "ExtractorRich": "Extractor", "AssimilatorRich": "Assimilator"}
 }

@@ -1,7 +1,9 @@
 """Progressive chunked VOD HTTP server, bake lobby, clips, and local browser assets."""
 
 import asyncio
+import gzip
 import hashlib
+import mimetypes
 import re
 import time
 from functools import lru_cache
@@ -50,6 +52,32 @@ class RateLimit:
 def _asset_hash(path: Path, modified: int, changed: int, size: int):
     # Stat metadata invalidates the bounded cache on in-place static-file deployments.
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+@lru_cache(maxsize=32)
+def _gzip_asset(path: Path, modified: int, changed: int, size: int):
+    return gzip.compress(path.read_bytes(), mtime=0)
+
+
+async def static_file(request: web.Request, path: Path) -> web.StreamResponse:
+    """Serve a browser asset, gzipped when accepted; meshes and bundles shrink 3-4x."""
+    headers = {"Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+    if (
+        "gzip" not in request.headers.get("Accept-Encoding", "")
+        or "Range" in request.headers
+    ):
+        return web.FileResponse(path, headers=headers)
+    info = path.stat()
+    key = (path, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+    etag = f"{_asset_hash(*key)}-gzip"
+    headers["ETag"] = f'"{etag}"'
+    if any(tag.value in (etag, "*") for tag in request.if_none_match or ()):
+        return web.Response(status=304, headers=headers)
+    return web.Response(
+        body=await asyncio.to_thread(_gzip_asset, *key),
+        content_type=mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+        headers={**headers, "Content-Encoding": "gzip"},
+    )
 
 
 def version_assets(page: str):
@@ -475,7 +503,7 @@ def create_app(
                 content_type="text/html",
                 headers={"Cache-Control": "no-cache"},
             )
-        return web.FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
+        return await static_file(request, STATIC / name)
 
     app.cleanup_ctx.append(lifespan)
     app.router.add_get("/lobby/status", lobby_state)

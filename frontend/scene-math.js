@@ -336,54 +336,215 @@ export function blendRows(previous, current, fraction, allow) {
   });
 }
 
-export function terrainGeometry(bytes, width, height, scale, offset) {
-  const positions = [];
-  const uvs = [];
-  function quad(a, b, c, d, x, y) {
-    for (const p of [a, b, c, a, c, d]) {
-      positions.push(...p);
-      uvs.push((x + 0.5) / width, (y + 0.5) / height);
+// World units. SC2 ramps climb 0.25 per cell; cliff tiers are 2 apart.
+const CLIFF_STEP = 1;
+
+/* Slope [east, north] of the ground under a static footprint, or null when it is
+   flat or not one plane (for example a cliff edge), where tilting would mislead. */
+export function footprintSlope(row, footprint, terrain, heights) {
+  const { width, height } = terrain.heights;
+  const [halfWidth, halfDepth] = [footprint[2] / 2, footprint[3] / 2];
+  const cells = [];
+  for (let y = Math.round(row[4] - halfDepth); y < row[4] + halfDepth; y++) {
+    for (let x = Math.round(row[3] - halfWidth); x < row[3] + halfWidth; x++) {
+      const dx = x + 0.5 - row[3];
+      const dy = y + 0.5 - row[4];
+      const corner =
+        footprint[1] === 'clipped' &&
+        Math.abs(dx) > halfWidth - 1 &&
+        Math.abs(dy) > halfDepth - 1;
+      if (!corner && x >= 0 && y >= 0 && x < width && y < height) {
+        cells.push([dx, dy, heights[y * width + x] * terrain.height_scale]);
+      }
     }
   }
+  if (footprint[4] || cells.length < 4) {
+    return null;
+  }
+  // Cells are symmetric about the center, so both axes fit independently.
+  const mean = cells.reduce((sum, c) => sum + c[2], 0) / cells.length;
+  const fit = (k) =>
+    cells.reduce((sum, c) => sum + c[k] * (c[2] - mean), 0) /
+    Math.max(
+      1e-6,
+      cells.reduce((sum, c) => sum + c[k] ** 2, 0),
+    );
+  const slope = [fit(0), fit(1)];
+  const planar = cells.every(
+    ([dx, dy, h]) =>
+      Math.abs(h - mean - dx * slope[0] - dy * slope[1]) < CLIFF_STEP / 2,
+  );
+  return planar && Math.hypot(...slope) > 0.03 ? slope : null;
+}
+
+/* Decorative mesh over exact cell heights. Ramp corners are averaged into slopes.
+   Along cliffs, corners slide less than half a cell so stair-stepped outlines read
+   as smooth edges, and the lower side steps outward so faces are visible from above. */
+export function terrainGeometry(bytes, width, height, scale, offset) {
   const at = (x, y) => offset + bytes[y * width + x] * scale;
+  const inside = (x, y) => x >= 0 && y >= 0 && x < width && y < height;
+  const stride = width + 1;
+  const grid = new Float32Array(stride * (height + 1) * 2);
+  const cliffLinks = new Map();
+  // Cliff edges leaving a grid corner: [neighbor dx, dy, cell a, cell b].
+  const edges = [
+    [0, 1, -1, 0, 0, 0],
+    [0, -1, -1, -1, 0, -1],
+    [1, 0, 0, -1, 0, 0],
+    [-1, 0, -1, -1, -1, 0],
+  ];
+  for (let cy = 0; cy <= height; cy++) {
+    for (let cx = 0; cx <= width; cx++) {
+      const i = cy * stride + cx;
+      grid[i * 2] = cx;
+      grid[i * 2 + 1] = cy;
+      if (cx === 0 || cy === 0 || cx === width || cy === height) {
+        continue;
+      }
+      const links = [];
+      for (const [dx, dy, ax, ay, bx, by] of edges) {
+        if (
+          Math.abs(at(cx + ax, cy + ay) - at(cx + bx, cy + by)) > CLIFF_STEP
+        ) {
+          links.push((cy + dy) * stride + cx + dx);
+        }
+      }
+      if (links.length === 2) {
+        cliffLinks.set(i, links);
+      }
+    }
+  }
+  for (let pass = 0; pass < 3; pass++) {
+    const moved = [];
+    for (const [i, [a, b]] of cliffLinks) {
+      for (const k of [0, 1]) {
+        const origin = k ? Math.floor(i / stride) : i % stride;
+        const value =
+          grid[i * 2 + k] * 0.4 + (grid[a * 2 + k] + grid[b * 2 + k]) * 0.3;
+        moved.push(Math.max(origin - 0.4, Math.min(origin + 0.4, value)));
+      }
+    }
+    let m = 0;
+    for (const i of cliffLinks.keys()) {
+      grid[i * 2] = moved[m++];
+      grid[i * 2 + 1] = moved[m++];
+    }
+  }
+  // Per cell: x, y, height for its SW, SE, NE and NW corners.
+  const corners = new Float32Array(width * height * 12);
+  const around = [
+    [0, 0, 0],
+    [-1, 0, 1],
+    [-1, -1, 2],
+    [0, -1, 3],
+  ];
+  for (let cy = 0; cy <= height; cy++) {
+    for (let cx = 0; cx <= width; cx++) {
+      const cells = [];
+      for (const [dx, dy, corner] of around) {
+        if (inside(cx + dx, cy + dy)) {
+          const cell = (cy + dy) * width + cx + dx;
+          cells.push({
+            dx,
+            dy,
+            h: at(cx + dx, cy + dy),
+            at: cell * 4 + corner,
+          });
+        }
+      }
+      cells.sort((p, q) => q.h - p.h);
+      const groups = [];
+      for (const cell of cells) {
+        const last = groups.at(-1);
+        if (last && last.at(-1).h - cell.h <= CLIFF_STEP) {
+          last.push(cell);
+        } else {
+          groups.push([cell]);
+        }
+      }
+      const i = cy * stride + cx;
+      const middle = (group, k) =>
+        group.reduce((sum, c) => sum + c[k] + 0.5, 0) / group.length;
+      const top = groups[0].reduce((sum, c) => sum + c.h, 0) / groups[0].length;
+      for (const group of groups) {
+        const h = group.reduce((sum, c) => sum + c.h, 0) / group.length;
+        let x = grid[i * 2];
+        let y = grid[i * 2 + 1];
+        if (group !== groups[0] && cells.length === 4) {
+          let nx = middle(group, 'dx') - middle(groups[0], 'dx');
+          let ny = middle(group, 'dy') - middle(groups[0], 'dy');
+          const links = cliffLinks.get(i);
+          if (links) {
+            // Perpendicular to the smoothed cliff line, toward the low side.
+            const tx = grid[links[1] * 2] - grid[links[0] * 2];
+            const ty = grid[links[1] * 2 + 1] - grid[links[0] * 2 + 1];
+            const sign = -ty * nx + tx * ny < 0 ? -1 : 1;
+            nx = -ty * sign;
+            ny = tx * sign;
+          }
+          const length = Math.hypot(nx, ny);
+          const skirt = Math.min(0.45, (top - h) * 0.17);
+          if (length > 1e-6) {
+            x += (nx / length) * skirt;
+            y += (ny / length) * skirt;
+          }
+        }
+        for (const cell of group) {
+          corners[cell.at * 3] = x;
+          corners[cell.at * 3 + 1] = y;
+          corners[cell.at * 3 + 2] = h;
+        }
+      }
+    }
+  }
+  const positions = [];
+  // Undisplaced grid coordinates keep per-cell shading glued to its own cell.
+  const cells = [];
+  const push = (cell, corner) => {
+    const k = (cell * 4 + corner) * 3;
+    positions.push(corners[k], corners[k + 2], -corners[k + 1]);
+    cells.push(
+      (cell % width) + (corner === 1 || corner === 2 ? 1 : 0),
+      Math.floor(cell / width) + (corner > 1 ? 1 : 0),
+    );
+  };
+  const quad = (points) => {
+    for (const n of [0, 1, 2, 0, 2, 3]) {
+      push(points[n][0], points[n][1]);
+    }
+  };
+  // Joins one cell's edge (a, d) to its neighbor's (b, c) where heights differ.
+  // This order makes the normal face the lower cell whichever side is higher.
+  const wall = (cell, other, a, b, c, d) => {
+    const drop = (p, q) =>
+      Math.abs(
+        corners[(cell * 4 + p) * 3 + 2] - corners[(other * 4 + q) * 3 + 2],
+      );
+    if (drop(a, b) > 0.01 || drop(d, c) > 0.01) {
+      quad([
+        [cell, a],
+        [other, b],
+        [other, c],
+        [cell, d],
+      ]);
+    }
+  };
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const z = at(x, y);
-      quad(
-        [x, z, -y],
-        [x + 1, z, -y],
-        [x + 1, z, -y - 1],
-        [x, z, -y - 1],
-        x,
-        y,
-      );
+      const cell = y * width + x;
+      quad([
+        [cell, 0],
+        [cell, 1],
+        [cell, 2],
+        [cell, 3],
+      ]);
       if (x + 1 < width) {
-        const h = at(x + 1, y);
-        if (Math.abs(h - z) > 0.01) {
-          quad(
-            [x + 1, z, -y],
-            [x + 1, h, -y],
-            [x + 1, h, -y - 1],
-            [x + 1, z, -y - 1],
-            x,
-            y,
-          );
-        }
+        wall(cell, cell + 1, 1, 0, 3, 2);
       }
       if (y + 1 < height) {
-        const h = at(x, y + 1);
-        if (Math.abs(h - z) > 0.01) {
-          quad(
-            [x, z, -y - 1],
-            [x + 1, z, -y - 1],
-            [x + 1, h, -y - 1],
-            [x, h, -y - 1],
-            x,
-            y,
-          );
-        }
+        wall(cell, cell + width, 2, 1, 0, 3);
       }
     }
   }
-  return { positions, uvs };
+  return { positions, cells };
 }

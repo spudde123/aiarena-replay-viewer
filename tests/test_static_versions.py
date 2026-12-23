@@ -1,3 +1,4 @@
+import gzip
 import hashlib
 import shutil
 from html.parser import HTMLParser
@@ -94,3 +95,30 @@ def test_asset_versions_depend_on_content_and_do_not_rewrite_api_links(
     assert hashlib.sha256(b"other").hexdigest()[:16] in after
     assert 'href="/lobby/status"' in after
     assert 'href="/watch?match=42"' in after
+
+
+async def test_static_assets_are_gzipped_only_for_clients_that_accept_it():
+    async with TestClient(
+        TestServer(server.create_app()), auto_decompress=False
+    ) as client:
+        for name in ("stylized-units.glb", "tactical.bundle.js", "style.css"):
+            original = (server.STATIC / name).read_bytes()
+            packed = await client.get(f"/{name}", headers={"Accept-Encoding": "gzip"})
+            assert packed.headers["Content-Encoding"] == "gzip"
+            assert packed.headers["Vary"] == "Accept-Encoding"
+            body = await packed.read()
+            assert gzip.decompress(body) == original
+            assert len(body) < len(original) / 2
+            plain = await client.get(
+                f"/{name}", headers={"Accept-Encoding": "identity"}
+            )
+            assert "Content-Encoding" not in plain.headers
+            assert plain.headers["Vary"] == "Accept-Encoding"
+            assert await plain.read() == original
+            assert plain.headers["ETag"] != packed.headers["ETag"]
+
+
+def test_model_pack_stays_small_enough_to_load_quickly():
+    # Every viewer downloads this before the first model appears.
+    pack = (server.STATIC / "stylized-units.glb").read_bytes()
+    assert len(gzip.compress(pack)) < 250_000

@@ -15,15 +15,29 @@ separate. All assets are local, and runtime users need neither Node nor Blender.
 `GLTFLoader` loads `static/stylized-units.glb`; `stylized-units.json` maps type
 names, aliases, footprints and nodes. Each model's materials merge into one
 vertex-colored geometry, team panels are tinted per instance, and each visible
-type has a bounded, growing instance buffer. Uncovered types, or a failed asset
+type has a bounded, growing instance buffer. A second draw of the same instances
+adds a thin dark outline (`model-outline.js`). Uncovered types, or a failed asset
 load, fall back to glyphs.
+
+The server gzips static assets for browsers that accept it. Terrain, shadows and
+outlines are computed in the browser, so they add no download.
 
 ## Terrain
 
-Cell tops and vertical cliff faces form a stepped mesh, not native SC2 ramp
-geometry. A map-seeded decorative texture adds grain, mottling and cliff shading,
-and darkens non-walkable backdrop connected to the map border. It is cosmetic,
-not fog or terrain data.
+Height cells become a mesh, not native SC2 geometry. Neighbors up to one world unit
+apart share averaged corners, so ramps read as slopes; larger steps are cliffs.
+Cliff corners slide up to 0.4 cells to smooth stair-stepped outlines, and the lower
+side steps out up to 0.45 more so faces show from above. Tier heights are unchanged,
+but a drawn cliff edge is therefore not an exact cell boundary.
+
+`terrain-shade.js` bakes cliff shadows, height tiers and softened walkability once
+per map. Low ground is cool, high ground warm, and blocked ground darker. A
+map-seeded texture adds grain, and non-walkable backdrop fades into the background.
+Seams every four cells give scale. All of it is cosmetic, not fog or terrain data.
+
+One directional shadow map follows the visible area (`sun-shadow.js`). Destructible
+rocks on ramps are sheared vertically to sit on the slope; their horizontal
+footprint stays exact.
 
 ## Creep and perspective
 
@@ -40,7 +54,8 @@ pixels can quantize, and other maps/builds are not guaranteed to behave the same
 
 Missing or malformed feature creep clears the tint; it never falls back to the
 misleading all-zero raw mask. A genuinely empty feature mask is valid. Creep is
-never inferred from units or buildings. Visibility shading is disabled.
+never inferred from units or buildings. Its drawn edge is rounded and slightly
+irregular within about a cell of the reported boundary. Visibility shading is disabled.
 
 Positive `--player` perspectives keep raw surface grids but restrict reported
 units. Tracker panels remain omniscient replay analysis, not that player's

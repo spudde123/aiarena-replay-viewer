@@ -4,11 +4,13 @@ import { FiringPulses } from './firing-pulses.js';
 import { groundBackdrop, groundSurface } from './ground-surface.js';
 import { createHealthBars, setHealthBar } from './health-bars.js';
 import { finishInstances } from './instance-updates.js';
+import { outlineWidth } from './model-outline.js';
 import {
   blendRows,
   clippedFootprint,
   coveredGeysers,
   decodeGrid,
+  footprintSlope,
   glyphKind,
   glyphPresentation,
   padOutline,
@@ -32,33 +34,12 @@ import {
   modelPresentation,
   StylizedAssets,
 } from './stylized-assets.js';
+import { createSun, fitSunShadow } from './sun-shadow.js';
 import { TacticalInput } from './tactical-input.js';
+import { terrainMaterial } from './terrain-material.js';
+import { terrainShade } from './terrain-shade.js';
 
 const $ = (id) => document.getElementById(id);
-const vertex = `uniform vec2 groundSize;
-varying vec2 mapUV; varying vec2 groundUV; varying float light; varying float cliff;
-void main(){ mapUV=uv; groundUV=vec2(position.x,-position.z)/groundSize;
-cliff=1.-abs(normal.y);
-light=.55+.45*max(0.,dot(normalize(normal),normalize(vec3(.5,1.,.3))));
-gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
-const fragment = `uniform bool showFog; uniform sampler2D creepMap; uniform sampler2D visibilityMap; uniform sampler2D paths; uniform sampler2D groundMap;
-varying vec2 mapUV; varying vec2 groundUV; varying float light; varying float cliff;
-void main(){ float c=texture2D(creepMap,mapUV).r;
-float path=texture2D(paths,mapUV).r;
-vec3 base=mix(vec3(.16,.21,.25),vec3(.23,.30,.32),step(.001,path));
-vec4 surface=texture2D(groundMap,groundUV);
-vec3 tint=mix(vec3(.94,.98,1.03),vec3(1.07,1.02,.94),surface.b);
-base=base*tint*(.80+.40*surface.r)+(surface.g-.5)*.065;
-base=mix(base,base*vec3(.88,.87,.85),cliff);
-// Decorative outer low ground, not a visibility/fog or navigability claim.
-float exterior=(1.-surface.a)*(1.-step(.001,path));
-vec3 backdrop=mix(vec3(.035,.050,.070),vec3(.050,.068,.088),surface.r);
-base=mix(base,backdrop,exterior);
-// Reported creep tints only the ground; preserve its grain and cliff contrast.
-base=mix(base,vec3(.34,.16,.42)*(.80+.40*surface.r),.45*step(.001,c)*(1.-cliff));
-float fog=1.;
-if(showFog){ float v=texture2D(visibilityMap,mapUV).r*255.; fog=v<.5?.15:(v<1.5?.42:1.); }
-gl_FragColor=vec4(base*light*fog,1.); }`;
 
 class TacticalView {
   constructor() {
@@ -149,10 +130,11 @@ class TacticalView {
     this.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
     this.controls.minZoom = 0.35;
     this.controls.maxZoom = 20;
-    this.scene.add(new THREE.HemisphereLight(0xe4efff, 0x47515a, 2));
-    const sun = new THREE.DirectionalLight(0xffffff, 2);
-    sun.position.set(-50, 150, 80);
-    this.scene.add(sun);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.scene.add(new THREE.HemisphereLight(0xdce9ff, 0x4a4d5c, 2.1));
+    this.sun = createSun();
+    this.scene.add(this.sun, this.sun.target);
     this.ray = new THREE.Raycaster();
     this.matrix = new THREE.Object3D();
     this._color = new THREE.Color();
@@ -251,10 +233,37 @@ class TacticalView {
     const target = texture.image.data;
     if (value) {
       target.set(this.decodeMapGrid(value));
+      if (field === 'creep') {
+        // Full-range mask, so linear filtering can round its cell corners.
+        for (let i = 0; i < target.length; i++) {
+          target[i] = target[i] ? 255 : 0;
+        }
+      }
     } else {
       target.fill(fallback);
     }
     texture.needsUpdate = true;
+  }
+  reliefTexture(pathBytes) {
+    const { width, height } = this.terrain.heights;
+    const shade = terrainShade(
+      width,
+      height,
+      this.heightBytes,
+      pathBytes,
+      this.terrain.height_scale,
+    );
+    const texture = new THREE.DataTexture(
+      shade.data,
+      shade.width,
+      shade.height,
+      THREE.RGBAFormat,
+      THREE.UnsignedByteType,
+    );
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    return { texture, floor: shade.floor };
   }
   build(terrain) {
     if (this.root) {
@@ -271,6 +280,7 @@ class TacticalView {
       }
     }
     this.terrain = terrain;
+    this.slopes = new Map();
     this.types = new Map(terrain.types.map((t) => [t[0], t]));
     this.typeKeys = new Map(
       terrain.types.map((t) => [
@@ -298,7 +308,10 @@ class TacticalView {
       'position',
       new THREE.Float32BufferAttribute(data.positions, 3),
     );
-    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(data.uvs, 2));
+    geometry.setAttribute(
+      'gridCell',
+      new THREE.Float32BufferAttribute(data.cells, 2),
+    );
     geometry.computeVertexNormals();
     const pathBytes = terrain.pathing
       ? decodeGrid(terrain.pathing)
@@ -321,29 +334,27 @@ class TacticalView {
     ground.magFilter = THREE.LinearFilter;
     ground.minFilter = THREE.LinearMipmapLinearFilter;
     ground.generateMipmaps = true;
+    ground.wrapS = ground.wrapT = THREE.MirroredRepeatWrapping;
     ground.needsUpdate = true;
+    const relief = this.reliefTexture(pathBytes);
     this.textures = {
       creep: this.texture(null, 0),
       visibility: this.texture(null, 2),
-      paths: this.texture(pathBytes, 1),
       ground,
+      shade: relief.texture,
     };
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: vertex,
-      fragmentShader: fragment,
-      side: THREE.DoubleSide,
-      uniforms: {
-        showFog: { value: false },
-        creepMap: { value: this.textures.creep },
-        visibilityMap: { value: this.textures.visibility },
-        paths: { value: this.textures.paths },
-        groundMap: { value: ground },
-        groundSize: { value: new THREE.Vector2(w, h) },
-      },
-    });
+    this.textures.creep.minFilter = THREE.LinearFilter;
+    this.textures.creep.magFilter = THREE.LinearFilter;
+    this.material = terrainMaterial(
+      this.textures,
+      w,
+      h,
+      terrain.height_offset + relief.floor * terrain.height_scale,
+    );
     this.root = new THREE.Group();
     this.scene.add(this.root);
     this.terrainMesh = new THREE.Mesh(geometry, this.material);
+    this.terrainMesh.receiveShadow = true;
     this.root.add(this.terrainMesh);
     const cutoutShape = (size) => {
       const outline = new THREE.Shape();
@@ -366,7 +377,7 @@ class TacticalView {
     const pad = new THREE.BufferGeometry();
     pad.setAttribute(
       'position',
-      new THREE.Float32BufferAttribute(padOutline(), 3),
+      new THREE.Float32BufferAttribute(padOutline(0.09), 3),
     );
     const burrow = new THREE.RingGeometry(0.6, 1, 24);
     burrow.rotateX(-Math.PI / 2);
@@ -392,7 +403,7 @@ class TacticalView {
             opacity: 0.8,
             depthWrite: false,
           })
-        : new THREE.MeshStandardMaterial({ roughness: 0.9 });
+        : new THREE.MeshLambertMaterial();
       const mesh = new THREE.InstancedMesh(shape, material, 8192);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       mesh.frustumCulled = false;
@@ -400,6 +411,7 @@ class TacticalView {
         new THREE.Vector3(w / 2, 0, -h / 2),
         Math.hypot(w, h) + 128,
       );
+      mesh.castShadow = mesh.receiveShadow = !marker;
       mesh.count = 0;
       mesh.tags = [];
       this.root.add(mesh);
@@ -534,7 +546,8 @@ class TacticalView {
       .find((h) => !occlusion || h.object !== this.meshes[10]);
     if (hit && occlusion) {
       const ground = this.ray.intersectObject(this.terrainMesh, false)[0];
-      if (ground && ground.distance + 0.05 < hit.distance) {
+      // Drawn ramps are smoothed, so ground rings may sit slightly under them.
+      if (ground && ground.distance + 0.35 < hit.distance) {
         return null;
       }
     }
@@ -812,6 +825,25 @@ class TacticalView {
       dot.setAttribute('cy', end.y);
     }
   }
+  slope(row, footprint) {
+    // Obstacles never move, so one fit per tag lasts for the whole map.
+    if (!this.slopes.has(row[0])) {
+      this.slopes.set(
+        row[0],
+        footprintSlope(row, footprint, this.terrain, this.heightBytes),
+      );
+    }
+    return this.slopes.get(row[0]);
+  }
+  updateView() {
+    fitSunShadow(this.sun, this.camera, this.controls.target);
+    const { viewport, width } = this.assets.outlineMaterial.uniforms;
+    this.renderer.getDrawingBufferSize(viewport.value);
+    const ratio = this.renderer.getPixelRatio();
+    const cells =
+      (this.camera.top - this.camera.bottom) / this.camera.zoom || 1;
+    width.value = outlineWidth(viewport.value.y / ratio / cells, ratio);
+  }
   draw() {
     if (!this.active || !this.next || !this.meshes) {
       return;
@@ -893,7 +925,21 @@ class TacticalView {
       }
       let body;
       if (model) {
-        body = this.assets.add(model, row, pos, footprint, color, o, size, raw);
+        const slope =
+          model.role === 'obstacle' && footprint
+            ? this.slope(row, footprint)
+            : null;
+        body = this.assets.add(
+          model,
+          row,
+          pos,
+          footprint,
+          color,
+          o,
+          size,
+          raw,
+          slope,
+        );
       }
       if (!model || burrowedModel(flags)) {
         const mesh = this.meshes[kind];
@@ -967,6 +1013,7 @@ class TacticalView {
     finishInstances(this.bars, bars);
     finishInstances(this.firingMesh, pulses);
     this.controls.update();
+    this.updateView();
     this.renderer.render(this.scene, this.camera);
     if (this.pendingHover) {
       const hoverEvent = this.pendingHover;

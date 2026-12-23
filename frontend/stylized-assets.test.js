@@ -639,3 +639,132 @@ test('shader applies team colors only through the authored mask', () => {
   assert.match(shader.vertexShader, /assetTeamColor=instanceColor/);
   library.material.dispose();
 });
+
+test('static models fill their exact map footprint and never overhang it', async () => {
+  const gltf = await parsed;
+  gltf.scene.updateMatrixWorld(true);
+  for (const record of manifest.models.filter((r) => r.role !== 'unit')) {
+    const [width, depth] = Array.isArray(record.footprint)
+      ? record.footprint
+      : [record.footprint, record.footprint];
+    const geometry = flattenModel(gltf.scene.getObjectByName(record.node));
+    const { position } = geometry.attributes;
+    const ground = { x: 0, z: 0 };
+    for (let i = 0; i < position.count; i++) {
+      const x = Math.abs(position.getX(i));
+      const z = Math.abs(position.getZ(i));
+      assert.ok(x <= width / 2 + 1e-3 && z <= depth / 2 + 1e-3, record.name);
+      if (position.getY(i) < 0.03) {
+        ground.x = Math.max(ground.x, x);
+        ground.z = Math.max(ground.z, z);
+      }
+      if (width >= 5) {
+        // Town halls and 6x6 clusters leave whole one-cell corners free.
+        assert.ok(
+          x <= width / 2 - 1 + 0.02 || z <= depth / 2 - 1 + 0.02,
+          `${record.name} corner`,
+        );
+      }
+    }
+    assert.ok(
+      ground.x >= width / 2 - 0.07 && ground.z >= depth / 2 - 0.07,
+      `${record.name} base must reach its footprint edges`,
+    );
+    geometry.dispose();
+  }
+});
+
+test('unit bodies scale by their authored fit, not by protruding weapons', () => {
+  const size = new THREE.Vector3(3.4, 2, 2);
+  const r = row();
+  assert.deepEqual(
+    modelScale({ role: 'unit', fit: 2 }, size, r, null),
+    [0.5, 0.5, 0.5],
+  );
+  for (const record of manifest.models) {
+    assert.equal(record.fit, record.role === 'unit' ? 2 : undefined);
+  }
+});
+
+test('ramp obstacles shear vertically and keep their exact ground footprint', () => {
+  const library = new StylizedAssets(new THREE.Scene());
+  const geometry = new THREE.BoxGeometry(2, 1, 2);
+  geometry.translate(0, 0.5, 0);
+  geometry.computeBoundingBox();
+  const record = {
+    name: 'rock',
+    role: 'obstacle',
+    footprint: [2, 2],
+    geometry,
+    size: new THREE.Vector3(2, 1, 2),
+  };
+  const r = row();
+  r[10] = 4;
+  library.begin();
+  library.add(
+    record,
+    r,
+    [10, 5, -20],
+    [0, 'rectangle', 6, 6, 0],
+    new THREE.Color('red'),
+    new THREE.Object3D(),
+    1,
+    r,
+    [0.25, -0.5],
+  );
+  library.finish();
+  const matrix = new THREE.Matrix4();
+  library.groups.get('rock').mesh.getMatrixAt(0, matrix);
+  // East edge rises by 3 * .25; north (negative Z) edge falls by 3 * .5.
+  const corner = new THREE.Vector3(1, 0, -1).applyMatrix4(matrix);
+  assert.ok(
+    corner.distanceTo(new THREE.Vector3(13, 5 + 0.75 - 1.5, -23)) < 1e-6,
+  );
+  const center = new THREE.Vector3(0, 0, 0).applyMatrix4(matrix);
+  assert.ok(center.distanceTo(new THREE.Vector3(10, 5, -20)) < 1e-6);
+  geometry.dispose();
+  library.material.dispose();
+});
+
+test('outlines share instance data with their model and are never pickable', async () => {
+  const gltf = await parsed;
+  const library = new StylizedAssets(new THREE.Scene());
+  const info = manifest.models.find((r) => r.name === 'Marine');
+  const geometry = flattenModel(gltf.scene.getObjectByName(info.node));
+  const normals = geometry.attributes.outlineNormal;
+  for (let i = 0; i < normals.count; i++) {
+    const length = Math.hypot(
+      normals.getX(i),
+      normals.getY(i),
+      normals.getZ(i),
+    );
+    assert.ok(Math.abs(length - 1) < 1e-5);
+  }
+  const record = {
+    ...info,
+    geometry,
+    size: geometry.boundingBox.getSize(new THREE.Vector3()),
+  };
+  library.begin();
+  for (let i = 0; i < 40; i++) {
+    library.add(
+      record,
+      row(String(i)),
+      [i, 0, 0],
+      null,
+      new THREE.Color('red'),
+      new THREE.Object3D(),
+    );
+  }
+  library.finish();
+  const { mesh, outline } = library.groups.get('Marine');
+  assert.equal(outline.instanceMatrix, mesh.instanceMatrix);
+  assert.equal(outline.instanceColor, mesh.instanceColor);
+  assert.equal(outline.count, 40);
+  assert.deepEqual(library.raycastObjects(), [mesh]);
+  library.begin();
+  library.finish();
+  assert.equal(outline.visible, false);
+  geometry.dispose();
+  library.material.dispose();
+});

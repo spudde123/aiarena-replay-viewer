@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { finishInstances } from './instance-updates.js';
+import {
+  createOutline,
+  outlineMaterial,
+  outlineNormals,
+} from './model-outline.js';
 import { unitVisualScale } from './scene-math.js';
 
 export const assetKey = (name) =>
@@ -107,7 +112,8 @@ export function modelScale(record, size, row, footprint, unitSize = 1) {
     x = (footprint?.[2] || nominal) / nominal;
     z = (footprint?.[3] || nominal) / nominal;
   } else {
-    x = z = (2 * radius) / Math.max(size.x, size.z);
+    // `fit` is the authored body diameter; weapons and wings may reach past it.
+    x = z = (2 * radius) / (record.fit || Math.max(size.x, size.z));
   }
   const progress = row[9] == null ? 1 : 0.25 + 0.75 * row[9];
   const visual =
@@ -146,12 +152,19 @@ export function flattenModel(node) {
     const raw = object.geometry.index
       ? object.geometry.toNonIndexed()
       : object.geometry.clone();
-    raw.applyMatrix4(object.matrixWorld);
-    if (!raw.attributes.normal) {
-      raw.computeVertexNormals();
+    // The pack stores quantized integers; transforming those in place truncates.
+    const source = raw.attributes.position;
+    const floats = new Float32Array(source.count * 3);
+    for (let i = 0; i < source.count; i++) {
+      floats.set([source.getX(i), source.getY(i), source.getZ(i)], i * 3);
     }
+    raw.setAttribute('position', new THREE.BufferAttribute(floats, 3));
+    raw.applyMatrix4(object.matrixWorld);
+    // Non-indexed positions give the flat, faceted normals the pack omits.
+    raw.computeVertexNormals();
     const colors = new Float32Array(raw.attributes.position.count * 3);
     const weights = new Float32Array(raw.attributes.position.count);
+    const glows = new Float32Array(raw.attributes.position.count);
     const mats = Array.isArray(object.material)
       ? object.material
       : [object.material];
@@ -162,9 +175,11 @@ export function flattenModel(node) {
       const material = mats[group.materialIndex] || mats[0];
       const team = material.name.toLowerCase().startsWith('sc2art_team');
       const color = team ? new THREE.Color(0.8, 0.8, 0.8) : material.color;
+      const glow = !team && material.emissive?.getHex() > 0;
       for (let i = group.start; i < group.start + group.count; i++) {
         colors.set([color.r, color.g, color.b], i * 3);
         weights[i] = team ? 1 : 0;
+        glows[i] = glow ? 1 : 0;
       }
     }
     const geometry = new THREE.BufferGeometry();
@@ -172,6 +187,7 @@ export function flattenModel(node) {
     geometry.setAttribute('normal', raw.attributes.normal.clone());
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute('teamWeight', new THREE.BufferAttribute(weights, 1));
+    geometry.setAttribute('glowWeight', new THREE.BufferAttribute(glows, 1));
     raw.dispose();
     parts.push(geometry);
   });
@@ -184,43 +200,83 @@ export function flattenModel(node) {
   }
   geometry.computeBoundingBox();
   geometry.computeBoundingSphere();
+  groundShade(geometry);
+  geometry.setAttribute(
+    'outlineNormal',
+    new THREE.BufferAttribute(
+      outlineNormals(
+        geometry.attributes.position.array,
+        geometry.attributes.normal.array,
+      ),
+      3,
+    ),
+  );
   return geometry;
 }
 
+// Darken surfaces toward the ground: cheap contact shading that also lifts the
+// roofs, shoulders and wings that identify a model from above.
+function groundShade(geometry) {
+  const { min, max } = geometry.boundingBox;
+  const { position, color, glowWeight } = geometry.attributes;
+  const height = Math.max(max.y - min.y, 1e-6);
+  for (let i = 0; i < position.count; i++) {
+    if (glowWeight.getX(i)) {
+      continue;
+    }
+    const t = Math.min(1, (position.getY(i) - min.y) / height / 0.7);
+    const shade = 0.55 + 0.45 * t * (2 - t);
+    color.setXYZ(
+      i,
+      color.getX(i) * shade,
+      color.getY(i) * shade,
+      color.getZ(i) * shade,
+    );
+  }
+}
+
 function assetMaterial() {
-  const material = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.7,
-    metalness: 0.1,
-  });
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
 attribute float teamWeight;
+attribute float glowWeight;
 varying float assetTeamWeight;
+varying float assetGlow;
 varying vec3 assetTeamColor;`,
       )
       .replace(
         '#include <color_vertex>',
         `vColor = vec4(color,1.0);
 assetTeamWeight=teamWeight;
-assetTeamColor=instanceColor;`,
+assetGlow=glowWeight;
+assetTeamColor=instanceColor;
+// Very dark player colors would sink into the ground; lift only those.
+float teamLuminance=dot(assetTeamColor,vec3(.2126,.7152,.0722));
+assetTeamColor=mix(assetTeamColor,vec3(1.),clamp((.16-teamLuminance)*1.1,0.,.16));`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
 varying float assetTeamWeight;
+varying float assetGlow;
 varying vec3 assetTeamColor;`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+totalEmissiveRadiance += vColor.rgb*assetGlow*.5;`,
       )
       .replace(
         '#include <color_fragment>',
         `diffuseColor.rgb *= mix(vColor.rgb,vColor.rgb*assetTeamColor,assetTeamWeight);`,
       );
   };
-  material.customProgramCacheKey = () => 'sc2-stylized-team-panels-v1';
+  material.customProgramCacheKey = () => 'sc2-stylized-team-panels-v2';
   return material;
 }
 
@@ -240,6 +296,7 @@ export class StylizedAssets {
     this.burrowedMaterial.transparent = true;
     this.burrowedMaterial.opacity = 0.35;
     this.burrowedMaterial.depthWrite = false;
+    this.outlineMaterial = outlineMaterial();
     this.bound = new THREE.Sphere(new THREE.Vector3(), 1000);
   }
   async load() {
@@ -247,9 +304,10 @@ export class StylizedAssets {
       return this.promise;
     }
     this.promise = (async () => {
-      const response = await fetch('/stylized-units.json', {
-        signal: AbortSignal.timeout(10000),
-      });
+      const [response, meshResponse] = await Promise.all([
+        fetch('/stylized-units.json', { signal: AbortSignal.timeout(10000) }),
+        fetch('/stylized-units.glb', { signal: AbortSignal.timeout(15000) }),
+      ]);
       if (!response.ok) {
         throw new Error('Asset manifest unavailable');
       }
@@ -269,14 +327,12 @@ export class StylizedAssets {
           (['resource', 'obstacle'].includes(record.role) &&
             (!Array.isArray(record.footprint) ||
               record.footprint.length !== 2 ||
-              !record.footprint.every(validSize)))
+              !record.footprint.every(validSize))) ||
+          (record.fit !== undefined && !validSize(record.fit))
         ) {
           throw new Error('Invalid model role/footprint');
         }
       }
-      const meshResponse = await fetch('/stylized-units.glb', {
-        signal: AbortSignal.timeout(15000),
-      });
       if (!meshResponse.ok) {
         throw new Error('Asset meshes unavailable');
       }
@@ -393,14 +449,27 @@ export class StylizedAssets {
     );
     mesh.boundingSphere = this.bound.clone();
     mesh.tags = group?.mesh.tags || [];
+    mesh.castShadow = !burrowed;
+    mesh.receiveShadow = !burrowed;
     if (group) {
       mesh.instanceMatrix.array.set(group.mesh.instanceMatrix.array);
       mesh.instanceColor.array.set(group.mesh.instanceColor.array);
       this.root.remove(group.mesh);
       group.mesh.dispose();
+      if (group.outline) {
+        this.root.remove(group.outline);
+        group.outline.dispose();
+      }
     }
     this.root.add(mesh);
-    group = { mesh, capacity, used: group?.used || 0 };
+    const outline =
+      !burrowed && record.geometry.attributes.outlineNormal
+        ? createOutline(mesh, this.outlineMaterial)
+        : null;
+    if (outline) {
+      this.root.add(outline);
+    }
+    group = { mesh, outline, capacity, used: group?.used || 0 };
     this.groups.set(key, group);
     return group;
   }
@@ -414,6 +483,7 @@ export class StylizedAssets {
     object,
     unitSize = 1,
     sourceRow = row,
+    slope = null,
   ) {
     const burrowed = burrowedModel(row[10]);
     const key = burrowed ? `${record.name}:burrowed` : record.name;
@@ -429,6 +499,13 @@ export class StylizedAssets {
     object.rotation.set(0, modelRotation(record, row, footprint), 0);
     object.scale.set(...body.scale);
     object.updateMatrix();
+    if (slope) {
+      // Vertical shear only: the base follows a ramp, its footprint stays exact.
+      const m = object.matrix.elements;
+      for (const column of [0, 4, 8]) {
+        m[column + 1] += slope[0] * m[column] - slope[1] * m[column + 2];
+      }
+    }
     group.mesh.setMatrixAt(index, object.matrix);
     group.mesh.setColorAt(index, color);
     group.mesh.tags[index] = sourceRow;
@@ -438,6 +515,11 @@ export class StylizedAssets {
   finish() {
     for (const group of this.groups.values()) {
       finishInstances(group.mesh, group.used);
+      if (group.outline) {
+        // Matrices and colors are shared with (and uploaded by) the body mesh.
+        group.outline.count = group.used;
+        group.outline.visible = group.used > 0;
+      }
     }
   }
   raycastObjects() {

@@ -5,6 +5,7 @@ import {
   blendRows,
   clippedFootprint,
   decodeGrid,
+  footprintSlope,
   glyphColor,
   glyphHeight,
   glyphKind,
@@ -250,5 +251,73 @@ test('flat cells and vertical cliff faces, normals wind upward', () => {
   assert.deepEqual(
     cliff.positions.slice(0, 9).map((v) => v || 0),
     [0, 1, 0, 1, 1, 0, 1, 1, -1],
+  );
+});
+
+test('ramps become continuous slopes while cliffs keep vertical separation', () => {
+  // Four columns rising one quarter unit per cell: no walls, shared corners.
+  const ramp = terrainGeometry(new Uint8Array([0, 1, 2, 3]), 4, 1, 0.25, 0);
+  assert.equal(ramp.positions.length, 4 * 18);
+  assert.equal(ramp.positions[3 * 1 + 1], 0.125); // averaged shared corner
+  assert.equal(ramp.positions[18 + 1], 0.125);
+  const cliff = terrainGeometry(new Uint8Array([0, 8, 8, 8]), 4, 1, 0.25, 0);
+  assert.equal(cliff.positions.length, 4 * 18 + 18);
+});
+
+test('decorative cliff smoothing moves corners less than half a cell', () => {
+  const size = 12;
+  const heights = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      heights[y * size + x] = x > y ? 16 : 0; // staircase diagonal
+    }
+  }
+  const { positions, cells } = terrainGeometry(heights, size, size, 0.125, 0);
+  let moved = 0;
+  for (let i = 0; i < positions.length / 3; i++) {
+    const dx = Math.abs(positions[i * 3] - cells[i * 2]);
+    const dy = Math.abs(-positions[i * 3 + 2] - cells[i * 2 + 1]);
+    assert.ok([0, 2].includes(positions[i * 3 + 1])); // heights stay exact
+    assert.ok(dx < 0.85 && dy < 0.85);
+    if (positions[i * 3 + 1] === 2) {
+      assert.ok(dx <= 0.4 + 1e-6 && dy <= 0.4 + 1e-6); // buildable upper side
+    }
+    moved += dx + dy > 0.05 ? 1 : 0;
+  }
+  assert.ok(moved > 0);
+});
+
+test('footprint slopes describe true ramps only', () => {
+  const terrain = { heights: { width: 12, height: 12 }, height_scale: 0.125 };
+  const grid = (f) =>
+    Uint8Array.from({ length: 144 }, (_, i) => f(i % 12, Math.floor(i / 12)));
+  const at = [...row('1'), null];
+  at[3] = at[4] = 6;
+  const footprint = [0, 'clipped', 6, 6, 0];
+  const slope = footprintSlope(
+    at,
+    footprint,
+    terrain,
+    grid((x, y) => 100 + 2 * x - 2 * y),
+  );
+  assert.ok(Math.abs(slope[0] - 0.25) < 1e-9);
+  assert.ok(Math.abs(slope[1] + 0.25) < 1e-9);
+  assert.equal(
+    footprintSlope(
+      at,
+      footprint,
+      terrain,
+      grid(() => 100),
+    ),
+    null,
+  );
+  assert.equal(
+    footprintSlope(
+      at,
+      footprint,
+      terrain,
+      grid((x) => (x > 5 ? 116 : 100)),
+    ),
+    null,
   );
 });
