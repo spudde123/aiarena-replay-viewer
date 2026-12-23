@@ -196,6 +196,8 @@ def encode_compact_detail(
         | (256 if can_focus else 0)
         | (512 if focus_transport else 0)
         | (1024 if pos_is_none else 0)
+        | (_tri_encode(unit.cloaked) << 11)
+        | (_tri_encode(unit.detected) << 13)
     )
     upg = unit.upgrades
     upgrades = (
@@ -266,6 +268,8 @@ def decode_compact_detail(
     can_focus = bool(flags & 256)
     focus_transport = bool(flags & 512)
     pos_is_none = bool(flags & 1024)
+    cloaked = _tri_decode((flags >> 11) & 3)
+    detected = _tri_decode((flags >> 13) & 3)
 
     upg_raw = item[7] if n > 7 else None
     if upg_raw == 0:
@@ -339,6 +343,8 @@ def decode_compact_detail(
         "flying": flying,
         "burrowed": burrowed,
         "hallucination": hallucination,
+        "cloaked": cloaked,
+        "detected": detected,
         "orders": orders,
         "omitted_orders": omitted_orders,
         "passengers": passengers,

@@ -88,6 +88,10 @@ scrubbing backwards always restores the exact earlier surface state.
 - **Burrowed** variants show the regular mesh at 35% opacity. `WidowMineBurrowed`
   gets this look even though Base75689 reports a false burrow flag; raw rows and
   inspection are unchanged.
+- **Cloaked** units (as reported by SC2) are see-through with a bright rim and slow
+  shimmer; those reported as detected are more solid with an amber rim. They cast no
+  shadow. Burrowed units keep the burrowed look. Timelines baked before cloak was
+  recorded show such units as normal; cloak is never guessed from the unit type.
 - **Health bars** show HP only. Unknown HP shows no bar; zero HP shows an empty
   bar without implying death.
 - **Order arrows** show only the first reported order's straight-line target.

@@ -9,6 +9,7 @@ import numpy as np
 from s2clientprotocol import raw_pb2
 
 from .footprints import footprints, presentation_flags
+from .units import cloak
 
 MAX_CELLS = 1024 * 1024
 MAX_UNITS = 8192
@@ -188,7 +189,8 @@ class Scene:
     # Compact rows: tag, type, owner, x, y, z, radius, facing, health fraction,
     # build fraction, flags (1 flying, 2 burrowed, 4 structure, 8 mineral, 16 gas,
     # 32 pass-through structure state, 64 lowered transitional/unknown, 128 uprooted,
-    # 256 tumor identity, 512 unbuildable/pathable ground detail;
+    # 256 tumor identity, 512 unbuildable/pathable ground detail,
+    # 1024 reported cloaked, 2048 cloaked and detected;
     # these presentation hints are not collision masks), weapon cooldown or null
     # (reported remaining game loops, not inferred attack events).
     units: tuple
@@ -244,6 +246,7 @@ def capture_scene(
             continue
         product = catalog.unit(u.unit_type) if catalog else None
         name = product.name.casefold() if product else ""
+        cloaked, detected = cloak(u)
         flags = (
             int(u.is_flying)
             | (int(u.is_burrowed) << 1)
@@ -251,6 +254,8 @@ def capture_scene(
             | (8 if "mineralfield" in name or u.mineral_contents > 0 else 0)
             | (16 if "geyser" in name or u.vespene_contents > 0 else 0)
             | presentation_flags(u, product)
+            | (1024 if cloaked else 0)
+            | (2048 if detected else 0)
         )
         hp = None
         if (

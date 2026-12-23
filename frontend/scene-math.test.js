@@ -4,12 +4,14 @@ import * as THREE from 'three';
 import {
   blendRows,
   clippedFootprint,
+  cloakHint,
   decodeGrid,
   footprintSlope,
   glyphColor,
   glyphHeight,
   glyphKind,
   padOutline,
+  presentationRow,
   renderWorld,
   stateHint,
   terrainGeometry,
@@ -320,4 +322,21 @@ test('footprint slopes describe true ramps only', () => {
     ),
     null,
   );
+});
+
+test('cloak bits change only the look, never motion or type handling', () => {
+  const a = [...row('1'), null];
+  const b = [...a];
+  a[10] = 0;
+  b[10] = 1024 | 2048;
+  b[3] = a[3] + 2;
+  assert.equal(blendRows([a], [b], 0.5, true)[0][3], a[3] + 1);
+  b[10] |= 2;
+  assert.equal(blendRows([a], [b], 0.5, true)[0], a);
+  a[10] = 1024;
+  assert.equal(presentationRow(a, 'WidowMineBurrowed')[10], 1024 | 2);
+  assert.equal(glyphKind(1 | 1024, true, null), glyphKind(1, true, null));
+  assert.equal(cloakHint(0), '');
+  assert.equal(cloakHint(1024), 'cloaked');
+  assert.equal(cloakHint(1024 | 2048), 'cloaked, detected');
 });

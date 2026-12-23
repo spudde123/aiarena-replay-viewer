@@ -115,6 +115,8 @@ four); cooldown is remaining game loops, not an attack event.
 | 128 | Uprooted crawler |
 | 256 | Creep tumor |
 | 512 | Unbuildable/pathable ground detail |
+| 1024 | Reported cloaked |
+| 2048 | Cloaked and reported detected |
 
 Grids are `{width,height,encoding,origin:"bottom_left",data}` with
 `encoding:"u8-base64"` (terrain height/pathing/placement and legacy clips) or

@@ -137,12 +137,17 @@ export function glyphColor(name, playerColor, kind) {
   );
 }
 
+// Reported cloak state: 1024 cloaked, 2048 also detected. Purely visual, so a
+// change must not interrupt movement blending, firing hints or type fallbacks.
+export const CLOAK_FLAGS = 1024 | 2048;
+export const sameFlags = (a, b) => ((a ^ b) & ~CLOAK_FLAGS) === 0;
+
 // Base75689 reports WidowMineBurrowed with is_burrowed=false. Its explicit
 // deployed type still warrants a ring/type silhouette. Normalize graphics only:
 // keep the captured row (and inspector's raw boolean) untouched.
 export function presentationRow(row, name) {
   if (
-    row[10] !== 0 ||
+    (row[10] & ~CLOAK_FLAGS) !== 0 ||
     String(name)
       .toLowerCase()
       .replace(/[\s_-]/g, '') !== 'widowmineburrowed'
@@ -255,6 +260,13 @@ export function renderWorld(row, terrain, heights) {
   return p;
 }
 
+export function cloakHint(flags) {
+  if (!(flags & 1024)) {
+    return '';
+  }
+  return flags & 2048 ? 'cloaked, detected' : 'cloaked';
+}
+
 export function stateHint(flags) {
   if (flags & 1) {
     return 'airborne glyph · no ground placement footprint';
@@ -331,7 +343,7 @@ export function blendRows(previous, current, fraction, allow) {
       !u ||
       p[1] !== u[1] ||
       p[2] !== u[2] ||
-      p[10] !== u[10] ||
+      !sameFlags(p[10], u[10]) ||
       Math.hypot(p[3] - u[3], p[4] - u[4], p[5] - u[5]) > 8
     ) {
       return p;

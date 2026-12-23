@@ -1,3 +1,5 @@
+import { sameFlags } from './scene-math.js';
+
 /* A cooldown-rise hint, not a shot counter, target resolver or hit reconstruction. */
 export const PULSE_MS = 220;
 const cooldown = (row) =>
@@ -7,7 +9,7 @@ const compatible = (a, b) =>
   b &&
   a[1] === b[1] &&
   a[2] === b[2] &&
-  a[10] === b[10] &&
+  sameFlags(a[10], b[10]) &&
   Math.hypot(a[3] - b[3], a[4] - b[4], a[5] - b[5]) <= 8;
 
 export class FiringPulses {

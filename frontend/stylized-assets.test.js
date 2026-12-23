@@ -11,6 +11,7 @@ import {
   modelPresentation,
   modelRotation,
   modelScale,
+  modelStyle,
   obstacleAsset,
   StylizedAssets,
 } from './stylized-assets.js';
@@ -773,4 +774,46 @@ test('outlines share instance data with their model and are never pickable', asy
   assert.equal(outline.visible, false);
   geometry.dispose();
   library.material.dispose();
+});
+
+test('cloaked, detected and burrowed instances use separate shadowless looks', () => {
+  assert.equal(modelStyle(1), 'solid');
+  assert.equal(modelStyle(1 | 1024), 'cloaked');
+  assert.equal(modelStyle(1024 | 2048), 'detected');
+  assert.equal(modelStyle(2 | 1024), 'burrowed'); // burrow keeps its own look
+  const library = new StylizedAssets(new THREE.Scene());
+  const geometry = new THREE.BoxGeometry(2, 1, 2);
+  geometry.computeBoundingBox();
+  const record = {
+    name: 'Banshee',
+    role: 'unit',
+    geometry,
+    size: new THREE.Vector3(2, 1, 2),
+  };
+  library.begin();
+  for (const flags of [1, 1 | 1024, 1 | 1024, 1 | 1024 | 2048]) {
+    const r = row();
+    r[10] = flags;
+    library.add(
+      record,
+      r,
+      [0, 0, 0],
+      null,
+      new THREE.Color('red'),
+      new THREE.Object3D(),
+    );
+  }
+  library.finish();
+  const mesh = (key) => library.groups.get(key).mesh;
+  assert.equal(mesh('Banshee').count, 1);
+  assert.equal(mesh('Banshee').castShadow, true);
+  assert.equal(mesh('Banshee:cloaked').count, 2);
+  assert.equal(mesh('Banshee:detected').count, 1);
+  for (const key of ['Banshee:cloaked', 'Banshee:detected']) {
+    assert.equal(mesh(key).castShadow, false);
+    assert.equal(mesh(key).material.transparent, true);
+    assert.equal(library.groups.get(key).outline, null);
+  }
+  assert.equal(library.raycastObjects().length, 3); // still selectable
+  geometry.dispose();
 });

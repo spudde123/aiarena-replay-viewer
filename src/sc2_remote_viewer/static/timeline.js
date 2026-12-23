@@ -54,6 +54,8 @@
     const canFocus = Boolean(flags & 256);
     const focusTransport = Boolean(flags & 512);
     const posIsNone = Boolean(flags & 1024);
+    const cloaked = triDecode((flags >> 11) & 3);
+    const detected = triDecode((flags >> 13) & 3);
 
     const upgRaw = item[7];
     const upg =
@@ -120,6 +122,8 @@
       flying,
       burrowed,
       hallucination,
+      cloaked,
+      detected,
       orders,
       omitted_orders: omittedOrders,
       passengers,

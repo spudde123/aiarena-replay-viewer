@@ -150,6 +150,7 @@
       unit.flying && 'Flying',
       unit.burrowed && 'Burrowed',
       unit.hallucination && 'Hallucination',
+      unit.cloaked && (unit.detected ? 'Cloaked (detected)' : 'Cloaked'),
     ]
       .filter(Boolean)
       .join(' · ');

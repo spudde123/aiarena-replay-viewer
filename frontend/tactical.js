@@ -7,7 +7,9 @@ import { finishInstances } from './instance-updates.js';
 import { outlineWidth } from './model-outline.js';
 import {
   blendRows,
+  CLOAK_FLAGS,
   clippedFootprint,
+  cloakHint,
   coveredGeysers,
   decodeGrid,
   footprintSlope,
@@ -92,12 +94,7 @@ class TacticalView {
     $('unit-size-value').textContent = `${this.unitSize.toFixed(1)}×`;
   }
   presentationRow(row) {
-    if (row[10] === 0 && this.typeKeys.get(row[1]) === 'widowmineburrowed') {
-      const visual = [...row];
-      visual[10] |= 2;
-      return visual;
-    }
-    return row[10] !== 0
+    return row[10] & ~CLOAK_FLAGS
       ? row
       : presentationRow(row, this.types.get(row[1])?.[1]);
   }
@@ -1009,6 +1006,7 @@ class TacticalView {
       finishInstances(m, counts[i]);
     });
     this.assets.finish();
+    this.assets.animate(now);
     finishInstances(this.markerPick, markers);
     finishInstances(this.bars, bars);
     finishInstances(this.firingMesh, pulses);
@@ -1020,7 +1018,9 @@ class TacticalView {
       this.pendingHover = null;
       const raw = this.hit(hoverEvent, false);
       const row = raw ? this.presentationRow(raw) : null;
-      const hint = row ? stateHint(row[10]) : null;
+      const hint = row
+        ? [cloakHint(row[10]), stateHint(row[10])].filter(Boolean).join(' · ')
+        : null;
       const hoverText = row
         ? `${this.types.get(row[1])?.[1] || `Type #${row[1]}`} · ${this.players.get(row[2])?.name || 'Neutral'} · #${row[0]}${hint ? ` · ${hint}` : ''}`
         : 'Drag to pan · scroll to zoom · click a player unit to inspect';

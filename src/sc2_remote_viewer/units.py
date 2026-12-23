@@ -45,6 +45,18 @@ def flag(proto, name):
     return bool(getattr(proto, name)) if proto.HasField(name) else None
 
 
+def cloak(proto):
+    """Reported (cloaked, detected); None where SC2 leaves the state unknown."""
+    state = proto.cloak if proto.HasField("cloak") else raw_pb2.CloakedUnknown
+    if state == raw_pb2.NotCloaked:
+        return False, None
+    if state == raw_pb2.CloakedAllied:
+        return True, None  # says nothing about enemy detection
+    if state in (raw_pb2.Cloaked, raw_pb2.CloakedDetected):
+        return True, state == raw_pb2.CloakedDetected
+    return None, None
+
+
 @dataclass(frozen=True)
 class Position:
     x: float
@@ -125,6 +137,8 @@ class Unit:
     flying: bool | None = None
     burrowed: bool | None = None
     hallucination: bool | None = None
+    cloaked: bool | None = None
+    detected: bool | None = None
     orders: tuple[Order, ...] | None = None
     omitted_orders: int = 0
     passengers: tuple[int, ...] = ()
@@ -165,6 +179,8 @@ class Unit:
             "flying": self.flying,
             "burrowed": self.burrowed,
             "hallucination": self.hallucination,
+            "cloaked": self.cloaked,
+            "detected": self.detected,
             "orders": [order.public() for order in self.orders]
             if self.orders is not None
             else None,
@@ -332,6 +348,7 @@ def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UN
         passengers = tuple(
             dict.fromkeys(p.tag for p in proto.passengers if p.tag and p.tag != tag)
         )
+        cloaked, detected = cloak(proto)
         records[tag] = Unit(
             tag=tag,
             player_id=proto.owner,
@@ -358,6 +375,8 @@ def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UN
             flying=flag(proto, "is_flying"),
             burrowed=flag(proto, "is_burrowed"),
             hallucination=flag(proto, "is_hallucination"),
+            cloaked=cloaked,
+            detected=detected,
             orders=tuple(orders),
             omitted_orders=max(0, len(proto.orders) - MAX_ORDERS),
             passengers=passengers[:MAX_PASSENGERS],

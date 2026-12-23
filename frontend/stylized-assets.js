@@ -286,6 +286,65 @@ totalEmissiveRadiance += vColor.rgb*assetGlow*.5;`,
   return material;
 }
 
+/* Cloaked units: a see-through body with a bright rim and slow shimmer, unlike the
+   flat fade of burrowed ones. Detected units are more solid with an amber rim. */
+function cloakMaterial(time, detected) {
+  const material = assetMaterial();
+  const base = material.onBeforeCompile;
+  const tint = detected ? '1.,.62,.22' : '.45,.85,1.';
+  material.transparent = true;
+  material.opacity = detected ? 0.55 : 0.36;
+  material.depthWrite = false;
+  material.onBeforeCompile = (shader) => {
+    base(shader);
+    shader.uniforms.cloakTime = time;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 cloakPosition;',
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+cloakPosition=(instanceMatrix*vec4(position,1.)).xyz;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float cloakTime; varying vec3 cloakPosition;`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+float cloakRim=1.-abs(dot(normal,normalize(isOrthographic?vec3(0.,0.,1.):vViewPosition)));
+cloakRim*=cloakRim;
+float cloakWave=sin(dot(cloakPosition,vec3(2.1,4.3,-2.1))-cloakTime*2.4);
+cloakWave=smoothstep(.55,1.,cloakWave);
+vec3 cloakTint=mix(vec3(${tint}),assetTeamColor,.35);
+totalEmissiveRadiance += cloakTint*(cloakRim*.5+cloakWave*.25);
+diffuseColor.a=clamp(diffuseColor.a+cloakRim*.4+cloakWave*.16,0.,.9);`,
+      );
+  };
+  material.customProgramCacheKey = () =>
+    `sc2-stylized-cloak-${detected ? 'detected' : 'hidden'}-v1`;
+  return material;
+}
+
+// How an instance is drawn. Burrowed wins: SC2 may also report those as cloaked.
+export function modelStyle(flags) {
+  if (burrowedModel(flags)) {
+    return 'burrowed';
+  }
+  if (flags & 1024) {
+    return flags & 2048 ? 'detected' : 'cloaked';
+  }
+  return 'solid';
+}
+
+const styleKey = (record, style) =>
+  style === 'solid' ? record.name : `${record.name}:${style}`;
+
 export class StylizedAssets {
   constructor(scene) {
     this.root = new THREE.Group();
@@ -302,6 +361,13 @@ export class StylizedAssets {
     this.burrowedMaterial.transparent = true;
     this.burrowedMaterial.opacity = 0.35;
     this.burrowedMaterial.depthWrite = false;
+    this.cloakTime = { value: 0 };
+    this.materials = {
+      solid: this.material,
+      burrowed: this.burrowedMaterial,
+      cloaked: cloakMaterial(this.cloakTime, false),
+      detected: cloakMaterial(this.cloakTime, true),
+    };
     this.outlineMaterial = outlineMaterial();
     this.bound = new THREE.Sphere(new THREE.Vector3(), 1000);
   }
@@ -430,8 +496,9 @@ export class StylizedAssets {
       group.used = 0;
     }
   }
-  ensure(record, needed, burrowed = false) {
-    const key = burrowed ? `${record.name}:burrowed` : record.name;
+  ensure(record, needed, style = 'solid') {
+    const key = styleKey(record, style);
+    const solid = style === 'solid';
     let group = this.groups.get(key);
     if (group && needed <= group.capacity) {
       return group;
@@ -442,7 +509,7 @@ export class StylizedAssets {
     );
     const mesh = new THREE.InstancedMesh(
       record.geometry,
-      burrowed ? this.burrowedMaterial : this.material,
+      this.materials[style],
       capacity,
     );
     mesh.name = `Models_${key}`;
@@ -455,8 +522,8 @@ export class StylizedAssets {
     );
     mesh.boundingSphere = this.bound.clone();
     mesh.tags = group?.mesh.tags || [];
-    mesh.castShadow = !burrowed;
-    mesh.receiveShadow = !burrowed;
+    mesh.castShadow = solid;
+    mesh.receiveShadow = solid;
     if (group) {
       mesh.instanceMatrix.array.set(group.mesh.instanceMatrix.array);
       mesh.instanceColor.array.set(group.mesh.instanceColor.array);
@@ -469,7 +536,7 @@ export class StylizedAssets {
     }
     this.root.add(mesh);
     const outline =
-      !burrowed && record.geometry.attributes.outlineNormal
+      solid && record.geometry.attributes.outlineNormal
         ? createOutline(mesh, this.outlineMaterial)
         : null;
     if (outline) {
@@ -491,13 +558,9 @@ export class StylizedAssets {
     sourceRow = row,
     slope = null,
   ) {
-    const burrowed = burrowedModel(row[10]);
-    const key = burrowed ? `${record.name}:burrowed` : record.name;
-    const group = this.ensure(
-      record,
-      (this.groups.get(key)?.used || 0) + 1,
-      burrowed,
-    );
+    const style = modelStyle(row[10]);
+    const used = this.groups.get(styleKey(record, style))?.used || 0;
+    const group = this.ensure(record, used + 1, style);
     const index = group.used++;
     const body = modelPresentation(record, row, footprint, unitSize);
     object.position.set(position[0], position[1] + body.offset, position[2]);
@@ -527,6 +590,10 @@ export class StylizedAssets {
         group.outline.visible = group.used > 0;
       }
     }
+  }
+  animate(now) {
+    // Wrapped at a whole number of waves so the shimmer never jumps.
+    this.cloakTime.value = (now / 1000) % ((2 * Math.PI * 100) / 2.4);
   }
   raycastObjects() {
     return [...this.groups.values()]

@@ -9,6 +9,7 @@ from s2clientprotocol import raw_pb2 as raw
 from s2clientprotocol import sc2api_pb2 as pb
 
 from sc2_remote_viewer.production import Catalog
+from sc2_remote_viewer.timeline import decode_compact_detail, encode_compact_detail
 from sc2_remote_viewer.units import (
     MAX_ORDERS,
     MAX_PASSENGERS,
@@ -303,3 +304,21 @@ def test_bounded_orders_and_passenger_links_and_query_defaults():
     assert parse_roster_query(
         {"page": "2", "player": "7", "type": "48", "search": " Marine "}
     ) == {"page": 2, "player": 7, "type_id": 48, "search": "Marine"}
+
+
+def test_cloak_state_is_reported_never_guessed():
+    states = {
+        raw.Cloaked: (True, False),
+        raw.CloakedDetected: (True, True),
+        raw.CloakedAllied: (True, None),
+        raw.NotCloaked: (False, None),
+        raw.CloakedUnknown: (None, None),
+    }
+    units = [unit(tag=i + 1, cloak=state) for i, state in enumerate(states)]
+    scene = capture([*units, unit(tag=9)])
+    found = [(u.public()["cloaked"], u.public()["detected"]) for u in scene.units]
+    assert found == [*states.values(), (None, None)]
+    for u in scene.units:
+        compact = encode_compact_detail(u, None)
+        assert decode_compact_detail(compact)["cloaked"] is u.cloaked
+        assert decode_compact_detail(compact)["detected"] is u.detected
