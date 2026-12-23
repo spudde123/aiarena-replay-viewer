@@ -85,7 +85,13 @@ scrubbing backwards always restores the exact earlier surface state.
   wings and legs may reach 1.3× past the body diameter.
 - **Geysers** under a reported grounded gas building at the same site are hidden.
   This is a display rule, not an inference that the resource was removed.
-- **Burrowed** variants show the regular mesh at 35% opacity. `WidowMineBurrowed`
+- **Ground markers** are flat painted decals (`ground-decals.js`), never raised art:
+  lowered depots are sunken hatches filling their exact 2×2 cells, tumors are small
+  growths that widen as they build, and unbuildable plates are faint paving. A
+  lowered depot reported active, or with no reported state, has an amber frame
+  because its passability is not known.
+- **Burrowed** variants show the regular mesh half transparent and partly sunk into
+  churned earth; the team-colored ring marks the reported radius. `WidowMineBurrowed`
   gets this look even though Base75689 reports a false burrow flag; raw rows and
   inspection are unchanged.
 - **Cloaked** units (as reported by SC2) are see-through with a bright rim and slow

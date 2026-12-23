@@ -817,3 +817,34 @@ test('cloaked, detected and burrowed instances use separate shadowless looks', (
   assert.equal(library.raycastObjects().length, 3); // still selectable
   geometry.dispose();
 });
+
+test('burrowed bodies sit partly below ground behind a depth-only mask', () => {
+  const library = new StylizedAssets(new THREE.Scene());
+  const geometry = new THREE.BoxGeometry(2, 1, 2);
+  geometry.translate(0, 0.5, 0);
+  geometry.computeBoundingBox();
+  const size = new THREE.Vector3(2, 1, 2);
+  const record = { name: 'Roach', role: 'unit', geometry, size };
+  const r = row();
+  assert.equal(modelPresentation(record, r, null).bottom, 0);
+  r[10] = 2;
+  const body = modelPresentation(record, r, null);
+  assert.ok(body.bottom < 0 && body.top > body.height / 2);
+  library.begin();
+  library.add(
+    record,
+    r,
+    [0, 0, 0],
+    null,
+    new THREE.Color('red'),
+    new THREE.Object3D(),
+  );
+  library.finish();
+  const { mesh, mask } = library.groups.get('Roach:burrowed');
+  assert.equal(mask.instanceMatrix, mesh.instanceMatrix);
+  assert.equal(mask.material.colorWrite, false);
+  assert.ok(mask.renderOrder < mesh.renderOrder);
+  assert.equal(mask.count, 1);
+  assert.deepEqual(library.raycastObjects(), [mesh]);
+  geometry.dispose();
+});

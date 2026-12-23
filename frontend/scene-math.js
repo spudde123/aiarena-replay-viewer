@@ -182,50 +182,51 @@ export function clippedFootprint(size = 6) {
   ];
 }
 
-export function padOutline(border = 0.04) {
-  if (!Number.isFinite(border) || border <= 0 || border >= 1) {
-    throw new Error('Invalid outline border');
-  }
-  const outer = [
-    [-1, -1],
-    [1, -1],
-    [1, 1],
-    [-1, 1],
-  ];
-  const inner = outer.map((p) => p.map((v) => v * (1 - border)));
-  const positions = [];
-  for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    for (const [x, z] of [
-      outer[i],
-      inner[j],
-      outer[j],
-      outer[i],
-      inner[i],
-      inner[j],
-    ]) {
-      positions.push(x, 0, z);
-    }
-  }
-  return positions;
-}
+// World units. SC2 ramps climb 0.25 per cell; cliff tiers are 2 apart.
+const CLIFF_STEP = 1;
 
 export function groundMarker(flags) {
   return (
     !(flags & 1) &&
-    !!(flags & (32 | 64 | 512) || (flags & 2 && !(flags & (4 | 256))))
+    !!(flags & (32 | 64 | 256 | 512) || (flags & 2 && !(flags & 4)))
   );
+}
+
+// Glyph kinds painted flat on the ground, with their decal pattern.
+export const DECALS = new Map([
+  [7, 'hatch'],
+  [8, 'burrow'],
+  [10, 'slab'],
+  [11, 'tumor'],
+  [12, 'hatchActive'],
+]);
+
+/* Drawn ground [east, north] slope and height correction under a marker, so flat
+   art lies on ramps instead of cutting through them. Cliff edges count as flat. */
+export function groundTilt(row, terrain, heights) {
+  const { width, height } = terrain.heights;
+  const [x, y] = [Math.floor(row[3]), Math.floor(row[4])];
+  if (x < 1 || y < 1 || x >= width - 1 || y >= height - 1) {
+    return [0, 0, 0];
+  }
+  const at = (dx, dy) =>
+    heights[(y + dy) * width + x + dx] * terrain.height_scale;
+  const slope = (before, after) =>
+    Math.abs(after - at(0, 0)) < CLIFF_STEP &&
+    Math.abs(at(0, 0) - before) < CLIFF_STEP
+      ? (after - before) / 2
+      : 0;
+  const east = slope(at(-1, 0), at(1, 0));
+  const north = slope(at(0, -1), at(0, 1));
+  return [east, north, east * (row[3] - x - 0.5) + north * (row[4] - y - 0.5)];
 }
 
 export function glyphHeight(row, kind) {
   if (row[10] & 1) {
     return 1.2;
   }
-  if (kind === 7 || kind === 8 || kind === 10) {
+  if (DECALS.has(kind)) {
     return 0.04;
-  }
-  if (row[10] & 64) {
-    return 0.3; // active/unknown lowered state is not declared passable
   }
   const height =
     row[10] & 128
@@ -279,8 +280,8 @@ export function stateHint(flags) {
   }
   if (flags & 32) {
     return flags & 256
-      ? 'completed tumor · ground ring, pass-through state hint'
-      : 'inactive lowered depot · ground pad, pass-through state hint';
+      ? 'completed tumor · ground growth, pass-through state hint'
+      : 'inactive lowered depot · ground hatch, pass-through state hint';
   }
   if (flags & 256) {
     return 'tumor construction/readiness unknown · not marked pass-through';
@@ -289,7 +290,7 @@ export function stateHint(flags) {
     return 'uprooted crawler · mobile glyph, not a fixed building footprint';
   }
   if (flags & 2 && !(flags & 4)) {
-    return 'burrowed ground ring · translucent type silhouette when available · not a collision guarantee';
+    return 'burrowed ground patch · translucent type silhouette when available · not a collision guarantee';
   }
   return '';
 }
@@ -301,8 +302,11 @@ export function glyphKind(flags, isPlayer, footprint) {
   if (flags & 512) {
     return 10;
   }
-  if (flags & 32) {
-    return flags & 256 ? 8 : 7;
+  if (flags & 256) {
+    return 11; // finished or growing; only the hint tells whether it is ready
+  }
+  if (flags & (32 | 64)) {
+    return flags & 32 ? 7 : 12;
   }
   if (flags & 2 && !(flags & (4 | 256))) {
     return 8;
@@ -356,11 +360,9 @@ export function blendRows(previous, current, fraction, allow) {
   });
 }
 
-// World units. SC2 ramps climb 0.25 per cell; cliff tiers are 2 apart.
-const CLIFF_STEP = 1;
-
-/* Slope [east, north] of the ground under a static footprint, or null when it is
-   flat or not one plane (for example a cliff edge), where tilting would mislead. */
+/* Slope [east, north] of the ground under a static footprint, plus the center height
+   (above height_offset) at which a 0.12-thick base shows over every cell. Null when
+   the ground is flat or not one plane (a cliff edge), where tilting would mislead. */
 export function footprintSlope(row, footprint, terrain, heights) {
   const { width, height } = terrain.heights;
   const [halfWidth, halfDepth] = [footprint[2] / 2, footprint[3] / 2];
@@ -390,11 +392,12 @@ export function footprintSlope(row, footprint, terrain, heights) {
       cells.reduce((sum, c) => sum + c[k] ** 2, 0),
     );
   const slope = [fit(0), fit(1)];
-  const planar = cells.every(
-    ([dx, dy, h]) =>
-      Math.abs(h - mean - dx * slope[0] - dy * slope[1]) < CLIFF_STEP / 2,
+  const bumps = cells.map(
+    ([dx, dy, h]) => h - mean - dx * slope[0] - dy * slope[1],
   );
-  return planar && Math.hypot(...slope) > 0.03 ? slope : null;
+  const planar = bumps.every((bump) => Math.abs(bump) < CLIFF_STEP / 2);
+  const lift = Math.max(0, Math.max(...bumps) - 0.1);
+  return planar && Math.hypot(...slope) > 0.03 ? [...slope, mean + lift] : null;
 }
 
 /* Decorative mesh over exact cell heights. Ramp corners are averaged into slopes.

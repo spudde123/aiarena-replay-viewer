@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FiringPulses } from './firing-pulses.js';
+import { decalGeometry, decalMaterial } from './ground-decals.js';
 import { groundBackdrop, groundSurface } from './ground-surface.js';
 import { createHealthBars, setHealthBar } from './health-bars.js';
 import { finishInstances } from './instance-updates.js';
@@ -11,11 +12,12 @@ import {
   clippedFootprint,
   cloakHint,
   coveredGeysers,
+  DECALS,
   decodeGrid,
   footprintSlope,
   glyphKind,
   glyphPresentation,
-  padOutline,
+  groundTilt,
   presentationRow,
   renderWorld,
   stateHint,
@@ -371,13 +373,7 @@ class TacticalView {
       geometry.translate(0, -0.5, 0);
       return geometry;
     };
-    const pad = new THREE.BufferGeometry();
-    pad.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(padOutline(0.09), 3),
-    );
-    const burrow = new THREE.RingGeometry(0.6, 1, 24);
-    burrow.rotateX(-Math.PI / 2);
+    const decal = (kind) => decalGeometry(DECALS.get(kind));
     const shapes = [
       new THREE.CylinderGeometry(0.7, 1, 1, 5),
       new THREE.BoxGeometry(2, 1, 2),
@@ -386,20 +382,17 @@ class TacticalView {
       new THREE.CylinderGeometry(1, 1, 1, 8),
       new THREE.BoxGeometry(2, 1, 2),
       cutoutShape(6),
-      pad,
-      burrow,
+      decal(7),
+      decal(8),
       cutoutShape(5),
-      pad.clone(),
+      decal(10),
+      decal(11),
+      decal(12),
     ];
     this.meshes = shapes.map((shape, kind) => {
-      const marker = kind === 7 || kind === 8 || kind === 10;
+      const marker = DECALS.has(kind);
       const material = marker
-        ? new THREE.MeshBasicMaterial({
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.8,
-            depthWrite: false,
-          })
+        ? decalMaterial(DECALS.get(kind))
         : new THREE.MeshLambertMaterial();
       const mesh = new THREE.InstancedMesh(shape, material, 8192);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -408,7 +401,15 @@ class TacticalView {
         new THREE.Vector3(w / 2, 0, -h / 2),
         Math.hypot(w, h) + 128,
       );
-      mesh.castShadow = mesh.receiveShadow = !marker;
+      mesh.castShadow = !marker;
+      mesh.receiveShadow = true;
+      if (marker) {
+        mesh.renderOrder = -1; // under every other translucent body
+        mesh.setColorAt(0, this._color);
+      }
+      if (kind === 8 || kind === 11) {
+        mesh.raycast = () => {}; // exact-radius picking uses markerPick
+      }
       mesh.count = 0;
       mesh.tags = [];
       this.root.add(mesh);
@@ -926,6 +927,10 @@ class TacticalView {
           model.role === 'obstacle' && footprint
             ? this.slope(row, footprint)
             : null;
+        if (slope) {
+          // Reported centers can sit inside the ramp and bury part of the base.
+          pos[1] = this.terrain.height_offset + slope[2] + 0.06;
+        }
         body = this.assets.add(
           model,
           row,
@@ -949,15 +954,28 @@ class TacticalView {
         o.position.set(pos[0], pos[1] + glyphBody.center, pos[2]);
         o.rotation.set(0, footprint ? footprint[4] : -facing, 0);
         const divisor = kind === 6 || kind === 9 ? 1 : 2;
+        const grown = kind === 11 ? 0.45 + 0.55 * (build ?? 1) : 1;
         o.scale.set(
-          (footprint ? footprint[2] / divisor : radius) * glyphSize,
+          (footprint ? footprint[2] / divisor : radius) * glyphSize * grown,
           glyphBody.height,
-          (footprint ? footprint[3] / divisor : radius) * glyphSize,
+          (footprint ? footprint[3] / divisor : radius) * glyphSize * grown,
         );
         o.updateMatrix();
+        if (DECALS.has(kind)) {
+          const [east, north, lift] = groundTilt(
+            row,
+            this.terrain,
+            this.heightBytes,
+          );
+          const m = o.matrix.elements;
+          for (const column of [0, 4, 8]) {
+            m[column + 1] += east * m[column] - north * m[column + 2];
+          }
+          m[13] += lift;
+        }
         mesh.setMatrixAt(index, o.matrix);
         mesh.tags[index] = raw;
-        if (kind === 8) {
+        if (kind === 8 || kind === 11) {
           this.markerPick.setMatrixAt(markers, o.matrix);
           this.markerPick.tags[markers++] = raw;
         }

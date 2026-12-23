@@ -98,6 +98,8 @@ export function modelRotation(record, row, footprint) {
 }
 
 const MAX_REACH = 1.3;
+// Share of a burrowed unit's height hidden below the ground.
+const BURIED = 0.42;
 
 export function modelScale(record, size, row, footprint, unitSize = 1) {
   const flags = row[10];
@@ -131,11 +133,14 @@ export function modelPresentation(record, row, footprint, unitSize = 1) {
   const scale = modelScale(record, record.size, row, footprint, unitSize);
   const { min, max } = record.geometry.boundingBox;
   // Preserve the 1x visual center for flyers; ground models keep their bottom anchor.
-  const offset =
-    row[10] & 1
-      ? ((min.y + max.y) / 2) *
-        (modelScale(record, record.size, row, footprint, 1)[1] - scale[1])
-      : 0;
+  let offset = 0;
+  if (row[10] & 1) {
+    offset =
+      ((min.y + max.y) / 2) *
+      (modelScale(record, record.size, row, footprint, 1)[1] - scale[1]);
+  } else if (burrowedModel(row[10])) {
+    offset = -BURIED * (max.y - min.y) * scale[1];
+  }
   const bottom = min.y * scale[1] + offset;
   const top = max.y * scale[1] + offset;
   return {
@@ -359,7 +364,7 @@ export class StylizedAssets {
     this.material = assetMaterial();
     this.burrowedMaterial = assetMaterial();
     this.burrowedMaterial.transparent = true;
-    this.burrowedMaterial.opacity = 0.35;
+    this.burrowedMaterial.opacity = 0.5;
     this.burrowedMaterial.depthWrite = false;
     this.cloakTime = { value: 0 };
     this.materials = {
@@ -369,6 +374,14 @@ export class StylizedAssets {
       detected: cloakMaterial(this.cloakTime, true),
     };
     this.outlineMaterial = outlineMaterial();
+    // Depth-only pass: translucent bodies show their surface, not their insides.
+    this.maskMaterial = new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      transparent: true, // sorted after opaque bodies and ground decals
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 4,
+    });
     this.bound = new THREE.Sphere(new THREE.Vector3(), 1000);
   }
   async load() {
@@ -524,14 +537,17 @@ export class StylizedAssets {
     mesh.tags = group?.mesh.tags || [];
     mesh.castShadow = solid;
     mesh.receiveShadow = solid;
+    mesh.renderOrder = solid ? 0 : 2;
     if (group) {
       mesh.instanceMatrix.array.set(group.mesh.instanceMatrix.array);
       mesh.instanceColor.array.set(group.mesh.instanceColor.array);
       this.root.remove(group.mesh);
       group.mesh.dispose();
-      if (group.outline) {
-        this.root.remove(group.outline);
-        group.outline.dispose();
+      for (const twin of [group.outline, group.mask]) {
+        if (twin) {
+          this.root.remove(twin);
+          twin.dispose();
+        }
       }
     }
     this.root.add(mesh);
@@ -539,10 +555,17 @@ export class StylizedAssets {
       solid && record.geometry.attributes.outlineNormal
         ? createOutline(mesh, this.outlineMaterial)
         : null;
-    if (outline) {
-      this.root.add(outline);
+    const mask = solid ? null : createOutline(mesh, this.maskMaterial);
+    if (mask) {
+      mask.name = `${mesh.name}_mask`;
+      mask.renderOrder = 1;
     }
-    group = { mesh, outline, capacity, used: group?.used || 0 };
+    for (const twin of [outline, mask]) {
+      if (twin) {
+        this.root.add(twin);
+      }
+    }
+    group = { mesh, outline, mask, capacity, used: group?.used || 0 };
     this.groups.set(key, group);
     return group;
   }
@@ -584,10 +607,12 @@ export class StylizedAssets {
   finish() {
     for (const group of this.groups.values()) {
       finishInstances(group.mesh, group.used);
-      if (group.outline) {
-        // Matrices and colors are shared with (and uploaded by) the body mesh.
-        group.outline.count = group.used;
-        group.outline.visible = group.used > 0;
+      // Matrices and colors are shared with (and uploaded by) the body mesh.
+      for (const twin of [group.outline, group.mask]) {
+        if (twin) {
+          twin.count = group.used;
+          twin.visible = group.used > 0;
+        }
       }
     }
   }

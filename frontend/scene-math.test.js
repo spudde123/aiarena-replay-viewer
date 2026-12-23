@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
+import { decalGeometry, decalMaterial } from './ground-decals.js';
 import {
   blendRows,
   clippedFootprint,
   cloakHint,
+  DECALS,
   decodeGrid,
   footprintSlope,
   glyphColor,
   glyphHeight,
   glyphKind,
-  padOutline,
+  groundTilt,
   presentationRow,
   renderWorld,
   stateHint,
@@ -29,36 +31,55 @@ test('utility bots use fixed neutral colors without changing other team/resource
   assert.equal(glyphColor('MineralField', null, 3), '#65bcea');
   assert.equal(glyphColor('Unknown', null, 5), '#7a8790');
 });
-test('ground pads draw only perimeter strips, never a filled center or diagonal', () => {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute(
-    'position',
-    new THREE.Float32BufferAttribute(padOutline(), 3),
-  );
-  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.updateMatrixWorld(true);
-  const hits = (x, z) =>
-    new THREE.Raycaster(
-      new THREE.Vector3(x, 5, z),
-      new THREE.Vector3(0, -1, 0),
-    ).intersectObject(mesh).length;
-  assert.equal(hits(0, 0), 0);
-  assert.equal(hits(0.5, 0.5), 0);
-  for (const [x, z] of [
-    [0.98, 0],
-    [-0.98, 0],
-    [0, 0.98],
-    [0, -0.98],
-  ]) {
-    assert.ok(hits(x, z) > 0);
+test('ground decals are flat, fill plates exactly and never block or shade', () => {
+  assert.deepEqual([...DECALS.keys()], [7, 8, 10, 11, 12]);
+  for (const pattern of new Set(DECALS.values())) {
+    const geometry = decalGeometry(pattern);
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox;
+    assert.ok(Math.abs(min.y) < 1e-6 && Math.abs(max.y) < 1e-6, pattern);
+    if (/hatch|slab/.test(pattern)) {
+      assert.deepEqual([min.x, max.x, min.z, max.z], [-1, 1, -1, 1]);
+    }
+    const material = decalMaterial(pattern);
+    assert.equal(material.transparent, true);
+    assert.equal(material.depthWrite, false);
+    geometry.dispose();
+    material.dispose();
   }
-  assert.equal(hits(1.1, 0), 0);
-  assert.equal(padOutline().length, 72);
-  assert.throws(() => padOutline(0));
-  assert.throws(() => padOutline(NaN));
-  material.dispose();
-  geometry.dispose();
+  assert.throws(() => decalMaterial('unknown'));
+});
+test('markers lie on ramps but treat cliff edges as flat', () => {
+  const terrain = { heights: { width: 5, height: 5 }, height_scale: 0.125 };
+  const at = [...row('1'), null];
+  at[3] = at[4] = 2.75;
+  const grid = (f) =>
+    Uint8Array.from({ length: 25 }, (_, i) => f(i % 5, Math.floor(i / 5)));
+  assert.deepEqual(
+    groundTilt(
+      at,
+      terrain,
+      grid((x) => 100 + 2 * x),
+    ),
+    [0.25, 0, 0.0625],
+  );
+  assert.deepEqual(
+    groundTilt(
+      at,
+      terrain,
+      grid((x) => (x > 2 ? 116 : 100)),
+    ),
+    [0, 0, 0],
+  );
+  at[3] = 0.5;
+  assert.deepEqual(
+    groundTilt(
+      at,
+      terrain,
+      grid((x) => 100 + x),
+    ),
+    [0, 0, 0],
+  );
 });
 test('grid dimensions, byte count and bottom-left layout', () => {
   assert.deepEqual(
@@ -145,7 +166,7 @@ test('town hall mask leaves 21 cells and cuts entire corner cells', () => {
   geometry.dispose();
   mesh.material.dispose();
 });
-test('ground-level modes use pads/rings and do not flatten unfinished tumors', () => {
+test('ground-level modes use decals and keep unknown states distinguishable', () => {
   const pad = row('depot');
   pad[10] = 4 | 32;
   const tumor = row('tumor');
@@ -155,15 +176,16 @@ test('ground-level modes use pads/rings and do not flatten unfinished tumors', (
   pending[9] = 0.5;
   assert.equal(glyphKind(pad[10], true), 7);
   assert.equal(glyphHeight(pad, 7), 0.04);
-  assert.equal(glyphKind(tumor[10], true), 8);
-  assert.equal(glyphKind(pending[10], true), 1);
-  assert.ok(glyphHeight(pending, 1) > 0.04);
+  assert.equal(glyphKind(tumor[10], true), 11);
+  assert.equal(glyphKind(pending[10], true), 11);
+  assert.match(stateHint(tumor[10]), /pass-through state hint/);
+  assert.match(stateHint(pending[10]), /not marked pass-through/);
   assert.equal(glyphKind(2, true), 8);
   assert.equal(glyphKind(4 | 1, true, [1, 'townhall']), 2);
   assert.equal(glyphKind(4 | 128, true), 0);
   const active = row('active');
   active[10] = 4 | 64;
-  assert.equal(glyphHeight(active, 1), 0.3);
+  assert.equal(glyphKind(active[10], true), 12); // own look, not the open hatch
   assert.match(stateHint(active[10]), /not assumed/);
   assert.equal(glyphKind(4, true, [1, 'townhall']), 9);
 });
@@ -304,6 +326,8 @@ test('footprint slopes describe true ramps only', () => {
   );
   assert.ok(Math.abs(slope[0] - 0.25) < 1e-9);
   assert.ok(Math.abs(slope[1] + 0.25) < 1e-9);
+  // Center lies between cells 5 and 6: 100 raw height units, scaled.
+  assert.ok(Math.abs(slope[2] - 100 * 0.125) < 1e-9);
   assert.equal(
     footprintSlope(
       at,

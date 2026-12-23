@@ -85,8 +85,8 @@ rebuilding if you have manually edited any generated art.** Blender backups
   while team panels are tinted per instance. Owned units/buildings have a team mark;
   neutral resources and obstacles deliberately have none.
 - Lowered depots, completed tumors, burrowed units and unbuildable ground details
-  use renderer pads/rings/outlines, not solid art. Burrowed variants reuse the
-  regular mesh at 35% opacity, so they need no separate Blender meshes.
+  use the renderer's flat ground decals, not solid art. Burrowed variants reuse the
+  regular mesh, half transparent and partly sunk, so they need no separate Blender meshes.
 - Aliases reuse geometry instead of adding meshes: e.g. `XelNagaHealingShrine` →
   XelNagaTower, `OverlordCocoon`/`TransportOverlordCocoon` → Overlord. Raw type
   names stay unchanged in the protocol and inspector.
