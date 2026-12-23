@@ -135,13 +135,14 @@
     values.forEach((player, index) => {
       const view = playersView.cards[index];
       const sample = player.stats;
+      // Tracker stats lag the picture by up to ~7s; say so without shouting.
+      text(view.sampleNode, sample ? '' : 'No data yet');
       const age = sample
-        ? `${(sample.age_loops / 22.4).toFixed(1)}s old`
-        : 'No sample yet';
-      text(
-        view.sampleNode,
-        sample ? `Sample ${time(sample.sample_loop)} · ${age}` : age,
-      );
+        ? `Replay stats from ${time(sample.sample_loop)}, updated about every 7 seconds`
+        : '';
+      if (view.card.title !== age) {
+        view.card.title = age;
+      }
       const next = [
         fmt(sample?.minerals),
         fmt(sample?.vespene),

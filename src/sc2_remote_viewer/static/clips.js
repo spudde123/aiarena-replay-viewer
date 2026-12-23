@@ -162,10 +162,7 @@
   }
   window.ClipPlayer = {
     async start() {
-      $('viewer-role').textContent = 'Clip · offline playback';
       $('step').title = 'Advance to the next saved capture';
-      document.querySelector('footer').textContent =
-        'Saved clip · independent offline playback and camera.';
       $('clip-tools').hidden = true;
       $('clip-playback').hidden = false;
       const response = await fetch(`/clips/${match[1]}/data`, {

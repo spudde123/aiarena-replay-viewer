@@ -192,6 +192,8 @@ test('live production updates preserve scroller, rows, progress bars, focus and 
   ui.render(aged);
   assert.strictEqual(ui.get('#players').children[0], firstPlayerCard);
   assert.match(firstPlayerCard.textContent, /150/);
+  assert.doesNotMatch(firstPlayerCard.textContent, /old|Sample/);
+  assert.match(firstPlayerCard.title, /^Replay stats from \d\d:\d\d/);
   const list = lists(ui)[0];
   const row = list.children[0];
   const progress = row.querySelectorAll('.job-progress')[0];

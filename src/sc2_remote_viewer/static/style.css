@@ -145,9 +145,6 @@
 .lobby-error {
   color: #efb5a7;
 }
-#viewer-role {
-  margin-right: auto;
-}
 @media (max-width: 700px) {
   .lobby-columns {
     grid-template-columns: 1fr;
@@ -161,9 +158,6 @@
   .lobby-current,
   .lobby-card {
     padding: 20px;
-  }
-  #viewer-role {
-    width: 100%;
   }
 }
 .end-match-dialog {
@@ -365,8 +359,7 @@ h2 {
   font-size: 11px;
   color: var(--muted);
 }
-#connection-dot,
-.status-light {
+#connection-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -375,9 +368,6 @@ h2 {
 }
 #connection-dot[data-state="connected"] {
   background: var(--cyan);
-}
-.status-light {
-  background: var(--blue);
 }
 .shell {
   width: 100%;
@@ -441,23 +431,17 @@ h1 {
 .panel-heading h2 {
   font-size: 13px;
 }
-.live-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 9px;
-  letter-spacing: 1.5px;
-  color: var(--muted);
-}
 .view-actions {
   display: flex;
+  align-items: center;
+  justify-content: flex-end;
   gap: 4px;
 }
 .viewport {
   position: relative;
   background: #080e16;
   width: 100%;
-  height: max(360px, calc(100dvh - 285px));
+  height: max(360px, calc(100dvh - 240px));
   overflow: hidden;
   isolation: isolate;
 }
@@ -563,9 +547,53 @@ h1 {
   gap: 18px;
   padding: 10px 14px;
 }
+/* Equal side columns keep the transport buttons centered under the map. */
+.main-toolbar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+.main-toolbar .timecode {
+  white-space: nowrap;
+}
+/* Too narrow for one row: buttons on top, time and view options below. */
+@media (max-width: 860px) {
+  .main-toolbar {
+    grid-template-columns: auto 1fr;
+    row-gap: 10px;
+  }
+  .main-toolbar .transport {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: center;
+  }
+}
 .transport {
   display: flex;
+  align-items: center;
   gap: 6px;
+}
+.icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 34px;
+  padding: 0;
+}
+.icon-button svg {
+  width: 15px;
+  height: 15px;
+  fill: currentColor;
+}
+#pause {
+  width: 52px;
+}
+#pause[data-action="play"] .icon-pause,
+#pause[data-action="pause"] .icon-play {
+  display: none;
+}
+#game-loop {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 .timecode {
   display: flex;
@@ -579,7 +607,7 @@ h1 {
   font-size: 16px;
 }
 .speed-label {
-  margin-left: auto;
+  margin-right: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -614,6 +642,9 @@ progress::-webkit-progress-value {
 }
 progress::-moz-progress-bar {
   background: var(--blue);
+}
+.progress-caption:not(:has(span:not(:empty))) {
+  display: none;
 }
 .progress-caption {
   display: flex;
@@ -854,6 +885,7 @@ progress::-moz-progress-bar {
 }
 .stat-number {
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.7px;
@@ -1147,9 +1179,6 @@ tbody th {
 }
 tbody th:first-child {
   padding-left: 0;
-}
-.player-numbers > div:last-child .stat-number {
-  font-size: 17px;
 }
 .player-sample {
   max-width: 180px;
@@ -1643,9 +1672,6 @@ tbody th:first-child {
   .scene-surface .stat-number {
     font-size: 18px;
   }
-  .scene-surface .player-numbers > div:last-child .stat-number {
-    font-size: 15px;
-  }
 }
 @media (min-width: 901px) {
   .scene-surface > .player-strip {
@@ -1697,9 +1723,6 @@ tbody th:first-child {
   }
   .scene-surface .stat-number {
     font-size: 17px;
-  }
-  .scene-surface .player-numbers > div:last-child .stat-number {
-    font-size: 15px;
   }
   .scene-surface .stat-label {
     font-size: 8px;
@@ -1863,6 +1886,28 @@ tbody th:first-child {
 .theater .viewport {
   height: calc(100dvh - 150px);
 }
+/* Player cards sit between map and controls here; leave room for both. */
+@media (min-width: 601px) and (max-width: 900px) {
+  .viewport {
+    height: max(340px, calc(100dvh - 435px));
+  }
+  .theater .viewport {
+    height: max(340px, calc(100dvh - 310px));
+  }
+  .scene-surface > .player-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scene-surface .player-card {
+    padding: 12px 14px;
+  }
+  .scene-surface .player-numbers {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.5fr);
+    gap: 8px;
+  }
+  .scene-surface .stat-number {
+    font-size: 17px;
+  }
+}
 .stage:fullscreen {
   display: flex;
   flex-direction: column;
@@ -1929,7 +1974,7 @@ tbody th:first-child {
     padding-inline: 28px;
   }
   .viewport {
-    height: max(420px, calc(100dvh - 285px));
+    height: max(420px, calc(100dvh - 240px));
   }
 }
 @media (max-width: 900px) {
@@ -1987,11 +2032,12 @@ tbody th:first-child {
     flex-wrap: wrap;
     gap: 10px;
   }
-  .timecode {
-    margin-left: auto;
+  .main-toolbar {
+    grid-template-columns: 1fr;
+    justify-items: center;
   }
-  .speed-label {
-    margin-left: 0;
+  .main-toolbar .transport {
+    grid-row: auto;
   }
   .scene-hud {
     inset: 8px 8px auto;
@@ -2007,9 +2053,6 @@ tbody th:first-child {
   }
   .scene-hud p {
     display: none;
-  }
-  .live-label {
-    font-size: 8px;
   }
   .text-button {
     font-size: 10px;

@@ -58,7 +58,7 @@ class TacticalView {
     this.players = new Map();
     this.rows = [];
     this.lastStateFrame = -1;
-    this.lastStatusText = '';
+    this.lastStatusText = null;
     this.lastHoverText = '';
     this.pendingHover = null;
     this.arrowsVisible = false;
@@ -70,6 +70,16 @@ class TacticalView {
       );
     });
     $('scene-reset').onclick = () => this.reset();
+    // The usage hint has done its job after the first pan, zoom or click.
+    this.usageHint = $('scene-hover').textContent;
+    const dismiss = () => {
+      if (this.usageHint) {
+        this.usageHint = '';
+        $('scene-hover').textContent = '';
+      }
+    };
+    this.canvas.addEventListener('pointerdown', dismiss, { passive: true });
+    this.canvas.addEventListener('wheel', dismiss, { passive: true });
     let saved = null;
     try {
       saved = localStorage.getItem('sc2-unit-size');
@@ -170,6 +180,7 @@ class TacticalView {
       const dot = document.createElementNS(group.namespaceURI, 'circle');
       dot.setAttribute('r', '4');
       group.append(line, dot);
+      group.style.display = 'none'; // until a selected unit has a target
       $('order-arrows').append(group);
       return { group, line, dot };
     });
@@ -184,8 +195,9 @@ class TacticalView {
       return;
     }
     this.renderer.setSize(width, height, false);
-    const extent = this.extent || 55;
     const aspect = width / height;
+    // Narrow screens need more height to keep the full map width in view.
+    const extent = Math.max(this.extent || 55, (this.halfWidth || 0) / aspect);
     this.camera.left = -extent * aspect;
     this.camera.right = extent * aspect;
     this.camera.top = extent;
@@ -474,6 +486,7 @@ class TacticalView {
     const x = (x0 + x1) / 2;
     const y = (y0 + y1) / 2;
     this.extent = Math.max(x1 - x0, y1 - y0) * 0.48;
+    this.halfWidth = (x1 - x0) / 2 + 3;
     this.camera.zoom = 1;
     this.camera.position.set(x, 160, -y + 115);
     this.controls.target.set(x, 8, -y);
@@ -584,7 +597,7 @@ class TacticalView {
     this.mapFrame = -1;
     this.coveredFrame = -1;
     this.lastStateFrame = -1;
-    this.lastStatusText = '';
+    this.lastStatusText = null;
     this.firing.reset();
     $('order-overlay').hidden = false;
     if (camera) {
@@ -744,25 +757,32 @@ class TacticalView {
         340,
         popup.offsetHeight - detail.clientHeight + detail.scrollHeight,
       );
-      const hud = $('scene-hud');
-      const r = hud.getBoundingClientRect();
       const c = this.canvas.getBoundingClientRect();
-      const obstacle = {
-        x: r.left - c.left - 4,
-        y: r.top - c.top - 4,
-        width: r.width + 8,
-        height: r.height + 8,
+      const obstacle = (id) => {
+        const r = $(id).getBoundingClientRect();
+        return {
+          x: r.left - c.left - 4,
+          y: r.top - c.top - 4,
+          width: r.width + 8,
+          height: r.height + 8,
+        };
       };
+      const hud = obstacle('scene-hud');
       // Measure without repeatedly expanding the scroll viewport; hold placement during touch/scroll.
-      const box = popupRect(
-        anchor,
-        popup.offsetWidth,
-        desired,
-        width,
-        height,
-        [obstacle],
-        radii,
-      );
+      const place = (obstacles) =>
+        popupRect(
+          anchor,
+          popup.offsetWidth,
+          desired,
+          width,
+          height,
+          obstacles,
+          radii,
+        );
+      // Prefer clear map; cover the side panels only when nothing else fits.
+      const box =
+        place([hud, obstacle('players'), obstacle('match-dock')]) ||
+        place([hud]);
       if (box) {
         for (const [name, value] of Object.entries({
           left: `${box.x}px`,
@@ -1041,14 +1061,13 @@ class TacticalView {
         : null;
       const hoverText = row
         ? `${this.types.get(row[1])?.[1] || `Type #${row[1]}`} · ${this.players.get(row[2])?.name || 'Neutral'} · #${row[0]}${hint ? ` · ${hint}` : ''}`
-        : 'Drag to pan · scroll to zoom · click a player unit to inspect';
+        : this.usageHint;
       if (hoverText !== this.lastHoverText) {
         this.lastHoverText = hoverText;
         $('scene-hover').textContent = hoverText;
       }
     }
-    const statusText =
-      this.problem || `Loop ${packet.game_loop} · ${this.rows.length} objects`;
+    const statusText = this.problem || '';
     if (statusText !== this.lastStatusText) {
       this.lastStatusText = statusText;
       $('scene-status').textContent = statusText;

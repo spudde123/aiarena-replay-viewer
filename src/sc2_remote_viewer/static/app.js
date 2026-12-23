@@ -18,7 +18,9 @@ function enableControls() {
   );
   $('#create-clip').disabled = !canClip;
   $('#pause').disabled = !ready;
-  $('#pause').textContent = state?.paused ? 'Play' : 'Pause';
+  const action = !state || state.paused ? 'play' : 'pause';
+  $('#pause').dataset.action = action;
+  $('#pause').setAttribute('aria-label', action === 'play' ? 'Play' : 'Pause');
   $('#step').disabled = !ready;
   $('#step-back').disabled = !ready;
   $('#skip-back').disabled = !ready;
@@ -51,7 +53,7 @@ function updateScrubber({ manifest, playheadLoop, buffering }) {
   track.style.setProperty('--played', `${(playedRatio * 100).toFixed(2)}%`);
   const pct = Math.round(bufferedRatio * 100);
   if (manifest.status === 'ready') {
-    $('#buffer-status').textContent = 'Full match cached · drag to scrub';
+    $('#buffer-status').textContent = '';
     connection.textContent = 'Ready';
     $('#connection-dot').dataset.state = 'connected';
   } else if (manifest.status === 'baking') {
@@ -69,12 +71,9 @@ function updateScrubber({ manifest, playheadLoop, buffering }) {
 function showState(value) {
   state = value;
   $('#time').textContent = ReplayPanels.time(value.game_loop);
+  $('#game-loop').textContent = `· loop ${value.game_loop}`;
   $('#playback-state').textContent =
-    value.state === 'ended'
-      ? 'Replay finished · press Play or drag scrubber'
-      : `${value.state} · ${value.speed}× playback`;
-  $('#session-badge').textContent = value.state.toUpperCase();
-  $('#session-badge').dataset.state = value.state;
+    value.state === 'ended' ? 'Replay finished' : '';
   $('#speed').value = String(value.speed);
   ReplayPanels.render(value);
   window.UnitInspector?.update(value, true);
