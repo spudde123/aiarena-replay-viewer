@@ -1912,9 +1912,6 @@ tbody th:first-child {
 .embed .app-header {
   display: none;
 }
-.embed .shell {
-  padding: 10px 12px 0;
-}
 .stage:fullscreen {
   display: flex;
   flex-direction: column;
@@ -2092,5 +2089,197 @@ tbody th:first-child {
   }
   * {
     transition: none !important;
+  }
+}
+/* Embedded in another site: fill whatever frame we get. The map takes the space
+   the controls leave, so the timeline is always in view; analysis is below it. */
+.embed .shell {
+  padding: 6px 8px 0;
+}
+.embed .page-heading {
+  height: 22px;
+  margin-bottom: 6px;
+}
+.embed .page-heading > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.embed .page-heading h1 {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.embed #replay-description {
+  max-width: none;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.embed .stage {
+  --below-fold: 0px;
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 42px + var(--below-fold));
+  min-height: 300px;
+}
+.embed.theater .stage {
+  height: calc(100dvh - 14px + var(--below-fold));
+}
+.embed .stage > * {
+  flex-shrink: 0;
+}
+.embed .scene-surface {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
+.embed .viewport {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+.embed .main-toolbar {
+  padding-block: 8px;
+}
+.embed #clip-tools {
+  height: 50px;
+  padding-block: 6px;
+}
+/* Short frames: let the clip row start just below the visible part. */
+@media (max-height: 700px) {
+  .embed .stage {
+    --below-fold: 50px;
+  }
+}
+/* Slim player strip under the map, instead of cards covering part of it. */
+@media (max-width: 1200px) {
+  .embed .scene-hud {
+    inset: 8px 10px auto;
+  }
+  .embed .player-race {
+    display: none;
+  }
+  .embed .scene-hud > div {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .embed .scene-surface > .player-strip {
+    position: static;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-shrink: 0;
+    gap: 8px;
+    width: auto;
+    max-width: none;
+    margin: 8px 8px 0;
+  }
+  .embed .scene-surface .player-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 8px;
+    border-radius: 6px;
+  }
+  .embed .player-identity {
+    flex: 1 1 0;
+    gap: 6px;
+    min-width: 0;
+  }
+  .embed .player-identity > div {
+    min-width: 0;
+  }
+  .embed .race-monogram {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    font-size: 10px;
+    border-radius: 4px;
+  }
+  .embed .player-name {
+    overflow: hidden;
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .embed .scene-surface .player-numbers {
+    display: flex;
+    gap: 10px;
+    margin: 0;
+  }
+  .embed .scene-surface .stat-number {
+    font-size: 13px;
+    letter-spacing: -0.3px;
+  }
+  .embed .scene-surface .stat-label {
+    margin: 0;
+    font-size: 7px;
+    letter-spacing: 0.2px;
+  }
+}
+@media (max-width: 900px) {
+  .embed .scene-hud p,
+  .embed #theater,
+  .embed #game-loop {
+    display: none;
+  }
+  .embed .main-toolbar {
+    grid-template-columns: 1fr auto 1fr;
+    gap: 8px;
+  }
+  .embed .main-toolbar .transport {
+    grid-column: 2;
+    gap: 4px;
+  }
+  .embed .main-toolbar .timecode {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .embed .main-toolbar .transport button {
+    height: 32px;
+    padding-block: 0;
+    font-size: 12px;
+  }
+}
+/* Phone-sized frames: names above numbers, playback buttons on their own row. */
+@media (max-width: 620px) {
+  .embed .scene-surface .player-card {
+    display: block;
+  }
+  .embed .scene-surface .player-numbers {
+    justify-content: space-between;
+    gap: 4px;
+    margin-top: 3px;
+  }
+  .embed .main-toolbar {
+    grid-template-columns: auto 1fr;
+    justify-items: stretch;
+  }
+  .embed .main-toolbar .transport {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: center;
+  }
+  .embed .main-toolbar .timecode {
+    grid-row: 2;
+  }
+}
+/* No room for captions: mineral blue, gas green, workers, then used / cap supply. */
+@media (max-width: 420px) {
+  .embed .scene-surface .stat-label {
+    display: none;
+  }
+  .embed .scene-surface .stat-number {
+    font-size: 12px;
+  }
+  .embed .main-toolbar .view-actions {
+    gap: 4px;
+  }
+  .embed .main-toolbar .view-actions label {
+    font-size: 0;
+  }
+  .embed .main-toolbar .view-actions select {
+    font-size: 12px;
   }
 }

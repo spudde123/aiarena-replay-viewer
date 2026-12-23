@@ -40,6 +40,12 @@ point: cached timelines immediately `302` redirect to `/watch/<tid>?embed=1`,
 while unbaked matches are queued and served a lightweight waiting page
 (`embed.js`) that polls `/lobby/status` and redirects once baking begins.
 
+The embedded page fills its frame: the map takes the space the controls leave, so
+playback and the timeline stay visible without scrolling from about 320×360 up.
+Frames up to 1200 px wide show a slim player strip under the map, and those up to
+900 px drop the theater button and game loop. Analysis and, in short frames, clip
+creation are reached by scrolling.
+
 ## Embedded playback control (version 1)
 
 The framed `/watch/<timeline_id>?embed=1` page accepts `postMessage` from its
