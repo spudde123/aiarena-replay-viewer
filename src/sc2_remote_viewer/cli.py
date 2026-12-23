@@ -3,9 +3,11 @@
 import argparse
 import logging
 import os
+import re
 import stat
 from collections.abc import Sequence
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from aiohttp import web
 from dotenv import load_dotenv
@@ -50,6 +52,13 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--public-origin",
             help="External origin behind a reverse proxy, without a trailing slash",
+        )
+        command.add_argument(
+            "--embed-origin",
+            action="append",
+            default=[],
+            metavar="ORIGIN",
+            help="Origin allowed to frame the viewer (repeatable; default: none)",
         )
         if name == "demo":
             continue
@@ -102,6 +111,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_HOST_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$")
+_IPV6_RE = re.compile(r"^[0-9A-Fa-f:]+$")
+
+
+def _valid_origin(value: str) -> bool:
+    if not value or any(ch.isspace() or ch in ";,'\"\\" for ch in value):
+        return False
+    origin = urlsplit(value)
+    try:
+        origin_port = origin.port
+    except ValueError:
+        return False
+    host = origin.hostname or ""
+    if (
+        origin.scheme not in {"http", "https"}
+        or not host
+        or not (_HOST_RE.fullmatch(host) or _IPV6_RE.fullmatch(host))
+        or "@" in origin.netloc
+        or origin.path
+        or origin.query
+        or origin.fragment
+        or origin.username is not None
+        or origin.password is not None
+        or (origin_port is not None and not 1 <= origin_port <= 65535)
+    ):
+        return False
+    return True
+
+
 def _prune_logs(log_dir: Path, keep: int = MAX_ENGINE_LOGS) -> None:
     entries = []
     for path in log_dir.glob("*.log"):
@@ -127,28 +165,13 @@ def main(argv: Sequence[str] | None = None) -> None:
         return
     if not 1 <= args.port <= 65535:
         parser.error("--port must be 1..65535")
-    if args.public_origin:
-        from urllib.parse import urlsplit
-
-        origin = urlsplit(args.public_origin)
-        try:
-            origin_port = origin.port
-        except ValueError:
-            origin_port = -1
-        if (
-            origin.scheme not in {"http", "https"}
-            or not origin.hostname
-            or "@" in origin.netloc
-            or origin.path
-            or origin.query
-            or origin.fragment
-            or origin.username is not None
-            or origin.password is not None
-            or (origin_port is not None and not 1 <= origin_port <= 65535)
-        ):
-            parser.error(
-                "--public-origin must be an origin, e.g. https://replays.example.com"
-            )
+    if args.public_origin and not _valid_origin(args.public_origin):
+        parser.error(
+            "--public-origin must be an origin, e.g. https://replays.example.com"
+        )
+    for embed_origin in args.embed_origin:
+        if not _valid_origin(embed_origin):
+            parser.error("--embed-origin must be an origin, e.g. https://pi.example")
     catalog = None
     path = None
     secret = end_secret = ""
@@ -267,6 +290,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             runner=runner,
             default_timeline=default_timeline,
             public_origin=args.public_origin,
+            frame_ancestors=args.embed_origin,
             clip_dir=clip_dir,
         ),
         host=args.host,

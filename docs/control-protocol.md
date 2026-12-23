@@ -11,7 +11,8 @@ concurrently.
 | Route | Purpose |
 | --- | --- |
 | `GET /` | Match library & baker lobby (`arena` / `local DIR`); direct viewer (`local FILE` / `demo`) |
-| `GET /watch/<timeline_id>` | Viewer page for a baked or currently-baking match timeline |
+| `GET /watch/<timeline_id>` | Viewer page for a baked or currently-baking match timeline (`?embed=1` hides site chrome) |
+| `GET /embed/<match_id>` | Arena lobby only: redirects (`302`) cached matches to `/watch/<tid>?embed=1`, or queues and polls until ready |
 | `GET /lobby/status` | Bake queue, active bake progress, cached timeline library, and local catalog; `enabled:false` outside lobby modes |
 | `POST /lobby/queue` | Request a match: JSON `{"match_id":"…"}` (returns `ready` immediately on cache hit, or queues a bake) |
 | `POST /lobby/refresh` | Local-folder mode: rescan the directory (JSON `{}`); returns lobby status |
@@ -30,6 +31,74 @@ get canonical/Open Graph URLs without query strings.
 
 POST bodies must be JSON (415 otherwise). Origin headers, when present on POSTs,
 must match `--public-origin` or the request's scheme/host.
+
+For iframe embedding, pass one or more `--embed-origin` flags to populate the
+`Content-Security-Policy` `frame-ancestors` directive (which defaults to `'none'`).
+Adding `?embed=1` to `/watch/<timeline_id>` (or `/`) hides the top navigation
+chrome. In `arena` mode, `GET /embed/<match_id>` provides a single iframe entry
+point: cached timelines immediately `302` redirect to `/watch/<tid>?embed=1`,
+while unbaked matches are queued and served a lightweight waiting page
+(`embed.js`) that polls `/lobby/status` and redirects once baking begins.
+
+## Embedded playback control (version 1)
+
+The framed `/watch/<timeline_id>?embed=1` page accepts `postMessage` from its
+**direct parent** at a configured `--embed-origin`. Only literal HTTP(S) origins
+can control it; the waiting page, standalone viewer, and clips do not listen.
+Playback changes affect only the addressed iframe. This protocol doesn't change
+anything on the replay server or start a bake.
+
+Send requests to the iframe's `contentWindow` with the exact **viewer** origin as
+`targetOrigin` (not `"*"`). The reply is sent to the exact requesting origin.
+The parent should check `event.origin`, `event.source` and the envelope before
+accepting a reply. Use a new request ID when retrying, and discard pending
+requests when changing or reloading the iframe.
+
+```json
+{"channel":"sc2-replay-control","version":1,"kind":"request","id":"probe-1","command":"get_state"}
+```
+
+- `get_state` doubles as the readiness check. Retry it after iframe load, with
+  a deadline: the embed waiting page does not answer, and the watch page returns
+  `not_ready` until it has drawn a capture. `match_id` is the Arena match ID as
+  a string (or `null` for non-Arena timelines). `state.commands` lists the
+  control commands supported by this viewer build.
+- `seek_and_pause` also takes `timeline_id` from `get_state` and an integer `loop`
+  in StarCraft II game loops (22.4 per game-second). It succeeds only once the
+  paused capture is displayed. `game_loop` is the actual displayed capture; it
+  may precede `loop` because replay captures are discrete. The requested loop
+  must be in the buffered range; incomplete bakes do not silently clamp it.
+- `set_paused` takes `timeline_id` and boolean `paused`, and waits until a
+  capture with that `paused` value is presented (or returns `not_presented`).
+- `step` takes `timeline_id` and `delta` (`1` or `-1`), pauses playback, steps
+  by one capture across chunks if needed, and waits until the paused capture is
+  presented.
+- `focus_point` takes `timeline_id`, finite SC2 map coordinates `x` and `y`
+  within terrain bounds, and optional `zoom` (`0.35`–`20`), panning the camera
+  to that spot without changing playback.
+- `get_roster` is read-only (allowed while a seek is pending). It takes
+  `timeline_id` and optional `search` (string, max 64 chars), `player`, `type`,
+  and `page` (non-negative safe integers), and attaches a paginated `roster`
+  object (40 items per page, exact decimal string tags) to the reply.
+- `focus_unit` takes `timeline_id`, exact decimal string `tag` (1–20 digits),
+  and optional boolean `select` (default `false`). It returns `unit_not_found`
+  if the unit has no reported scene position in the displayed frame; it only
+  updates the viewer selection when `select` is `true` and the unit was found.
+
+```json
+{"channel":"sc2-replay-control","version":1,"kind":"request","id":"jump-1","command":"seek_and_pause","timeline_id":"a101_s8_p0","loop":19}
+{"channel":"sc2-replay-control","version":1,"kind":"result","id":"jump-1","ok":true,"state":{"timeline_id":"a101_s8_p0","match_id":"101","frame_id":3,"game_loop":16,"paused":true,"speed":1,"buffered_loops":160,"duration_loops":640,"bake_status":"baking","commands":["get_state","seek_and_pause","set_paused","step","focus_point","get_roster","focus_unit"]},"error":null}
+```
+
+IDs are 1–64 ASCII letters, digits, underscores, or hyphens. Invalid envelopes
+and untrusted senders are ignored. An unsuccessful reply has `ok:false` and an
+`error` code: `not_ready`, `unavailable`, `not_buffered`, `invalid_loop`,
+`invalid_arg`, `invalid_point`, `invalid_tag`, `unit_not_found`,
+`wrong_timeline`, `unsupported_command`, `busy` (another remote playback action
+is pending), `superseded` (e.g. a manual transport action), or `not_presented`
+(the renderer did not confirm the capture within five seconds of issuing it).
+`state` is the most recently displayed playback state, or `null` if there is
+none. While a seek is underway, normal playback controls remain available.
 
 ## Bake queue & persistent LRU library
 

@@ -127,7 +127,9 @@ local storage.
 
 The server binds to `127.0.0.1` by default. For public hosting, run a single
 server process behind an HTTPS reverse proxy and pass
-`--public-origin https://your-host`.
+`--public-origin https://your-host`. To allow embedding the viewer inside an
+`<iframe>` on another site, pass one or more `--embed-origin https://app.example`
+flags (by default `frame-ancestors 'none'` blocks framing).
 
 ## Further reading
 

@@ -493,7 +493,7 @@ class TacticalView {
     this.controls.update();
     this.resize();
   }
-  focus(tag) {
+  focus(tag, { silent = false } = {}) {
     let row = this.rows.find((r) => r[0] === tag);
     if (!row) {
       const unit = this.presented?.state.inspection?.unit;
@@ -502,8 +502,10 @@ class TacticalView {
       }
     }
     if (!row) {
-      this.fail('Selected unit has no reported scene position.');
-      return;
+      if (!silent) {
+        this.fail('Selected unit has no reported scene position.');
+      }
+      return false;
     }
     row = this.presentationRow(row);
     const point = new THREE.Vector3(
@@ -534,6 +536,44 @@ class TacticalView {
     this.controls.update();
     $('scene-hover').textContent =
       `Focused ${this.types.get(row[1])?.[1] || 'unit'} · #${row[0]}`;
+    return true;
+  }
+  focusPoint(x, y, zoom = null) {
+    if (!this.active || !this.terrain || !this.camera || !this.controls) {
+      return { ok: false, error: 'unavailable' };
+    }
+    const { width, height } = this.terrain.heights;
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      x < 0 ||
+      y < 0 ||
+      x > width ||
+      y > height
+    ) {
+      return { ok: false, error: 'invalid_point' };
+    }
+    if (zoom !== null && (!Number.isFinite(zoom) || zoom < 0.35 || zoom > 20)) {
+      return { ok: false, error: 'invalid_arg' };
+    }
+    const cx = Math.min(width - 1, Math.max(0, Math.floor(x)));
+    const cy = Math.min(height - 1, Math.max(0, Math.floor(y)));
+    const surface = this.heightBytes
+      ? this.terrain.height_offset +
+        this.heightBytes[cy * width + cx] * this.terrain.height_scale
+      : 0;
+    const point = new THREE.Vector3(x, surface, -y);
+    if (zoom !== null) {
+      this.camera.zoom = zoom;
+      this.camera.updateProjectionMatrix();
+    }
+    const delta = point.clone().sub(this.controls.target);
+    this.camera.position.add(delta);
+    this.controls.target.copy(point);
+    this.controls.update();
+    $('scene-hover').textContent =
+      `Focused map (${x.toFixed(1)}, ${y.toFixed(1)})`;
+    return { ok: true };
   }
   hit(event, occlusion = true) {
     if (!this.active || !this.meshes) {

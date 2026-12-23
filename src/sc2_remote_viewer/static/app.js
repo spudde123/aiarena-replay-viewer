@@ -4,6 +4,8 @@ const notice = $('#command-status');
 let state = null;
 let savingClip = false;
 let scrubbing = false;
+let replayStartFailed = false;
+let remoteSeek = null;
 const clipPlayer = window.ClipPlayer || null;
 const timelinePlayer = clipPlayer ? null : window.TimelinePlayer;
 
@@ -85,7 +87,320 @@ function showState(value) {
 }
 
 function command(type, values = {}) {
+  if (['pause', 'seek', 'skip', 'step', 'step_back'].includes(type)) {
+    remoteSeek?.abort();
+  }
   activePlayer()?.command(type, values);
+}
+
+const CONTROL_COMMANDS = [
+  'get_state',
+  'seek_and_pause',
+  'set_paused',
+  'step',
+  'focus_point',
+  'get_roster',
+  'focus_unit',
+];
+
+function replayControlState() {
+  const manifest = timelinePlayer.manifest;
+  if (!state || !manifest || state.session_id !== manifest.timeline_id) {
+    return null;
+  }
+  return {
+    timeline_id: manifest.timeline_id,
+    match_id: manifest.match_id ?? null,
+    frame_id: state.frame_id,
+    game_loop: state.game_loop,
+    paused: state.paused,
+    speed: state.speed,
+    buffered_loops: manifest.buffered_loops,
+    duration_loops: manifest.duration_loops,
+    bake_status: manifest.status,
+    commands: [...CONTROL_COMMANDS],
+  };
+}
+
+// The timeline queues a scene for rendering; it doesn't necessarily draw it
+// until the next animation frame. An already displayed matching state also counts.
+function waitForState(matches, signal) {
+  if (matches(state)) {
+    return Promise.resolve(true);
+  }
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+  if (deadline.aborted) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const done = (drawn) => {
+      deadline.removeEventListener('abort', abort);
+      document.removeEventListener('scene-presented', presented);
+      resolve(drawn);
+    };
+    const abort = () => done(false);
+    const presented = ({ detail }) => {
+      if (matches(detail)) {
+        done(true);
+      }
+    };
+    deadline.addEventListener('abort', abort, { once: true });
+    document.addEventListener('scene-presented', presented);
+  });
+}
+
+function waitForPausedCapture(target, signal) {
+  return waitForState(
+    (frame) =>
+      frame?.paused &&
+      frame.session_id === target.session_id &&
+      frame.frame_id === target.frame_id,
+    signal,
+  );
+}
+
+function buildRosterQuery(data) {
+  const query = new URLSearchParams();
+  if (data.search !== undefined) {
+    if (typeof data.search !== 'string' || data.search.length > 64) {
+      return null;
+    }
+    if (data.search) {
+      query.set('search', data.search);
+    }
+  }
+  for (const key of ['player', 'type', 'page']) {
+    if (data[key] !== undefined) {
+      if (!Number.isSafeInteger(data[key]) || data[key] < 0) {
+        return null;
+      }
+      query.set(key, String(data[key]));
+    }
+  }
+  return query;
+}
+
+function installReplayControl() {
+  const configured = document.body.dataset.controlOrigins;
+  if (!configured || !timelinePlayer || window.parent === window) {
+    return;
+  }
+  const origins = new Set();
+  for (const entry of configured.split(' ')) {
+    // CSP can also allow patterns and schemes. Only literal HTTP(S) origins
+    // can control playback. Normalize default ports and host casing as browsers do.
+    if (/^https?:\/\/[a-z0-9.[\]:-]+$/i.test(entry)) {
+      const url = URL.parse(entry);
+      if (url) {
+        origins.add(url.origin);
+      }
+    }
+  }
+  if (!origins.size) {
+    return;
+  }
+  const channel = 'sc2-replay-control';
+  const version = 1;
+  window.addEventListener('message', async ({ origin, source, data }) => {
+    if (
+      source !== window.parent ||
+      !origins.has(origin) ||
+      data?.channel !== channel ||
+      data.version !== version ||
+      data.kind !== 'request' ||
+      typeof data.id !== 'string' ||
+      !/^[a-z0-9_-]{1,64}$/i.test(data.id)
+    ) {
+      return;
+    }
+    const reply = (error = null, extra = null) =>
+      source.postMessage(
+        {
+          ...extra,
+          channel,
+          version,
+          kind: 'result',
+          id: data.id,
+          ok: error === null,
+          state: replayControlState(),
+          error,
+        },
+        origin,
+      );
+    if (!CONTROL_COMMANDS.includes(data.command)) {
+      return reply('unsupported_command');
+    }
+    if (replayStartFailed || timelinePlayer.unavailable) {
+      return reply('unavailable');
+    }
+    const current = replayControlState();
+    if (!current) {
+      return reply('not_ready');
+    }
+    if (data.command === 'get_state') {
+      return reply();
+    }
+    if (data.timeline_id !== current.timeline_id) {
+      return reply('wrong_timeline');
+    }
+    if (data.command === 'get_roster') {
+      if (typeof timelinePlayer.roster !== 'function') {
+        return reply('unavailable');
+      }
+      const query = buildRosterQuery(data);
+      if (!query) {
+        return reply('invalid_arg');
+      }
+      return reply(null, { roster: timelinePlayer.roster(query) });
+    }
+    if (data.command === 'focus_point') {
+      const zoom = data.zoom === undefined ? null : data.zoom;
+      if (
+        typeof data.x !== 'number' ||
+        typeof data.y !== 'number' ||
+        !Number.isFinite(data.x) ||
+        !Number.isFinite(data.y)
+      ) {
+        return reply('invalid_point');
+      }
+      if (
+        zoom !== null &&
+        (typeof zoom !== 'number' ||
+          !Number.isFinite(zoom) ||
+          zoom < 0.35 ||
+          zoom > 20)
+      ) {
+        return reply('invalid_arg');
+      }
+      if (typeof window.TacticalView?.focusPoint !== 'function') {
+        return reply('unavailable');
+      }
+      const moved = window.TacticalView.focusPoint(data.x, data.y, zoom);
+      return reply(moved?.ok ? null : moved?.error || 'unavailable');
+    }
+    if (data.command === 'focus_unit') {
+      if (typeof data.tag !== 'string' || !/^[0-9]{1,20}$/.test(data.tag)) {
+        return reply('invalid_tag');
+      }
+      if (data.select !== undefined && typeof data.select !== 'boolean') {
+        return reply('invalid_arg');
+      }
+      if (typeof window.TacticalView?.focus !== 'function') {
+        return reply('unavailable');
+      }
+      const focused = window.TacticalView.focus(data.tag, { silent: true });
+      if (!focused) {
+        return reply('unit_not_found');
+      }
+      if (data.select === true) {
+        timelinePlayer.command('select', { tag: data.tag });
+      }
+      return reply();
+    }
+    if (data.command === 'set_paused') {
+      if (typeof data.paused !== 'boolean') {
+        return reply('invalid_arg');
+      }
+      if (remoteSeek) {
+        return reply('busy');
+      }
+      const op = new AbortController();
+      remoteSeek = op;
+      try {
+        timelinePlayer.command('pause', { paused: data.paused });
+        const presented = await waitForState(
+          (frame) =>
+            frame?.session_id === current.timeline_id &&
+            frame.paused === data.paused,
+          op.signal,
+        );
+        if (op.signal.aborted) {
+          return reply('superseded');
+        }
+        if (timelinePlayer.unavailable) {
+          return reply('unavailable');
+        }
+        return reply(presented ? null : 'not_presented');
+      } catch {
+        return reply(op.signal.aborted ? 'superseded' : 'unavailable');
+      } finally {
+        remoteSeek = null;
+      }
+    }
+    if (data.command === 'step') {
+      if (data.delta !== 1 && data.delta !== -1) {
+        return reply('invalid_arg');
+      }
+      if (typeof timelinePlayer.stepCapture !== 'function') {
+        return reply('unavailable');
+      }
+      if (remoteSeek) {
+        return reply('busy');
+      }
+      const op = new AbortController();
+      remoteSeek = op;
+      try {
+        const target = await timelinePlayer.stepCapture(data.delta, {
+          signal: op.signal,
+        });
+        const presented =
+          target && (await waitForPausedCapture(target, op.signal));
+        if (op.signal.aborted) {
+          return reply('superseded');
+        }
+        if (timelinePlayer.unavailable) {
+          return reply('unavailable');
+        }
+        if (!target) {
+          return reply('superseded');
+        }
+        return reply(presented ? null : 'not_presented');
+      } catch {
+        return reply(op.signal.aborted ? 'superseded' : 'unavailable');
+      } finally {
+        remoteSeek = null;
+      }
+    }
+    const { loop } = data;
+    if (
+      !Number.isSafeInteger(loop) ||
+      loop < timelinePlayer.manifest.chunks[0].start_loop
+    ) {
+      return reply('invalid_loop');
+    }
+    if (loop > current.buffered_loops) {
+      return reply(
+        current.bake_status === 'ready' ? 'invalid_loop' : 'not_buffered',
+      );
+    }
+    if (remoteSeek) {
+      return reply('busy');
+    }
+    const seek = new AbortController();
+    remoteSeek = seek;
+    try {
+      const target = await timelinePlayer.seekLoop(loop, {
+        pause: true,
+        signal: seek.signal,
+      });
+      const presented =
+        target && (await waitForPausedCapture(target, seek.signal));
+      if (seek.signal.aborted) {
+        return reply('superseded');
+      }
+      if (timelinePlayer.unavailable) {
+        return reply('unavailable');
+      }
+      if (!target) {
+        return reply('superseded');
+      }
+      return reply(presented ? null : 'not_presented');
+    } catch {
+      return reply(seek.signal.aborted ? 'superseded' : 'unavailable');
+    } finally {
+      remoteSeek = null;
+    }
+  });
 }
 
 document.addEventListener('scene-presented', (event) => {
@@ -387,6 +702,7 @@ async function enter() {
     $('#connection-dot').dataset.state = 'connected';
     notice.textContent = '';
   } catch (error) {
+    replayStartFailed = true;
     const msg = String(error);
     connection.textContent = 'Unavailable';
     $('#connection-dot').dataset.state = 'disconnected';
@@ -399,8 +715,10 @@ async function enter() {
   }
 }
 
+installReplayControl();
 enter();
 window.addEventListener('pagehide', () => {
+  remoteSeek?.abort();
   timelinePlayer?.stop();
   window.TacticalView?.stop();
 });

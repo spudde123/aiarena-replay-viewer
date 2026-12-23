@@ -375,6 +375,7 @@
       this.selectedTag = null;
       this.buffering = false;
       this.unavailable = false;
+      this.positionRequest = 0;
       this.sequence = 0;
       this.lastPresentedKey = '';
       this.lastTick = null;
@@ -453,6 +454,7 @@
     }
 
     stop() {
+      this.positionRequest++;
       this.stopped = true;
       if (this.pollTimer !== null) {
         clearTimeout(this.pollTimer);
@@ -782,6 +784,7 @@
         allowBlend,
       );
       this.notifyProgress();
+      return state;
     }
 
     tick(now) {
@@ -870,10 +873,11 @@
       this.present(false);
     }
 
-    async seekLoop(targetLoop) {
-      if (!this.manifest?.chunks.length) {
+    async seekLoop(targetLoop, { pause = false, signal } = {}) {
+      if (!this.manifest?.chunks.length || signal?.aborted) {
         return;
       }
+      const request = ++this.positionRequest;
       const firstLoop = this.manifest.chunks[0].start_loop;
       const clamped = Math.max(
         firstLoop,
@@ -881,7 +885,12 @@
       );
       const targetChunk = this.chunkForLoop(clamped);
       const chunk = await this.loadChunk(targetChunk);
-      if (this.stopped) {
+      if (
+        this.stopped ||
+        this.unavailable ||
+        signal?.aborted ||
+        request !== this.positionRequest
+      ) {
         return;
       }
       this.currentChunkIndex = targetChunk;
@@ -892,41 +901,53 @@
       );
       this.playheadLoop = clamped;
       this.buffering = false;
+      if (pause) {
+        this.paused = true;
+      }
       this.prefetch(targetChunk + 1);
-      this.present(true);
+      return this.present(true);
     }
 
-    async stepCapture(delta) {
-      if (!this.manifest?.chunks.length) {
+    async stepCapture(delta, { signal } = {}) {
+      if (!this.manifest?.chunks.length || signal?.aborted) {
         return;
       }
+      const request = ++this.positionRequest;
       this.paused = true;
       this.buffering = false;
       const chunk = await this.loadChunk(this.currentChunkIndex);
-      if (this.stopped) {
+      if (
+        this.stopped ||
+        this.unavailable ||
+        signal?.aborted ||
+        request !== this.positionRequest
+      ) {
         return;
       }
       const nextIdx = this.currentFrameIndex + delta;
       if (nextIdx >= 0 && nextIdx < chunk.frames.length) {
         this.currentFrameIndex = nextIdx;
         this.playheadLoop = chunk.frames[this.currentFrameIndex].game_loop;
-        this.present(true);
-        return;
+        return this.present(true);
       }
       const nextChunkIdx = this.currentChunkIndex + (delta > 0 ? 1 : -1);
       if (nextChunkIdx < 0 || nextChunkIdx >= this.manifest.chunks.length) {
-        this.present(true);
-        return;
+        return this.present(true);
       }
       const nextChunk = await this.loadChunk(nextChunkIdx);
-      if (this.stopped) {
+      if (
+        this.stopped ||
+        this.unavailable ||
+        signal?.aborted ||
+        request !== this.positionRequest
+      ) {
         return;
       }
       this.currentChunkIndex = nextChunkIdx;
       this.currentFrameIndex = delta > 0 ? 0 : nextChunk.frames.length - 1;
       this.playheadLoop = nextChunk.frames[this.currentFrameIndex].game_loop;
       this.prefetch(this.currentChunkIndex + 1);
-      this.present(true);
+      return this.present(true);
     }
 
     command(type, values = {}) {
@@ -934,6 +955,7 @@
         return;
       }
       if (type === 'pause') {
+        this.positionRequest++;
         if (
           !values.paused &&
           this.manifest.status === 'ready' &&

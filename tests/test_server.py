@@ -81,3 +81,50 @@ async def test_static_assets_status_and_demo_timeline_endpoints(client):
     assert (await client.get("/timelines/missing/manifest")).status == 404
     assert (await client.get("/watch/demo")).status == 200
     assert (await client.get("/watch/missing")).status == 404
+
+
+async def test_embed_csp_and_chromeless_watch_page(client):
+    res = await client.get("/watch/demo")
+    assert res.status == 200
+    assert "frame-ancestors 'none'" in res.headers["Content-Security-Policy"]
+    html = await res.text()
+    assert '<body class="embed">' not in html
+
+    embed_res = await client.get("/watch/demo?embed=1")
+    assert embed_res.status == 200
+    embedded_html = await embed_res.text()
+    assert '<body class="embed">' in embedded_html
+    assert "data-control-origins" not in embedded_html
+
+    home = await client.get("/")
+    assert home.status == 200
+    assert '<body class="embed">' not in await home.text()
+    home_embed = await client.get("/?embed=1")
+    assert home_embed.status == 200
+    assert '<body class="embed">' in await home_embed.text()
+
+    assert (await client.get("/embed/123")).status == 404
+    assert (await client.get("/embed.js")).status == 200
+
+    async with TestClient(
+        TestServer(
+            create_app(frame_ancestors=["https://pi.example", "http://127.0.0.1:8799"])
+        )
+    ) as framed:
+        framed_res = await framed.get("/watch/demo")
+        assert framed_res.status == 200
+        assert (
+            "frame-ancestors https://pi.example http://127.0.0.1:8799"
+            in framed_res.headers["Content-Security-Policy"]
+        )
+        assert "data-control-origins" not in await framed_res.text()
+        framed_embed = await framed.get("/watch/demo?embed=1")
+        assert (
+            'data-control-origins="https://pi.example http://127.0.0.1:8799"'
+            in await framed_embed.text()
+        )
+        framed_home = await framed.get("/?embed=1")
+        assert "data-control-origins" not in await framed_home.text()
+
+    with pytest.raises(ValueError, match="frame-ancestors"):
+        create_app(frame_ancestors=["https://bad.example; script-src *"])
