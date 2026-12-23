@@ -64,8 +64,8 @@ rebuilding if you have manually edited any generated art.** Blender backups
 - Blender: Z up, +X forward, ground at Z=0, local origin at the unit/footprint
   center. glTF exports Y up; the viewer maps SC2 north to Three.js negative Z.
 - **Units** are authored in radius units: a body about 2 wide, matching the reported
-  diameter (`fit` in the manifest). Weapons, wings and claws may reach past it
-  without shrinking the body.
+  diameter (`fit` in the manifest). Weapons, wings and claws may reach
+  to 1.3× that diameter; beyond it the whole model is scaled down to fit.
 - **Buildings and neutral objects are authored in map cells and must show their exact
   footprint**: the base fills the 2×2, 3×3, 5×5, 2×1 or 6×6 cells and nothing
   overhangs them. The build fails otherwise, and a Node test checks the exported pack.

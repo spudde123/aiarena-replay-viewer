@@ -97,6 +97,8 @@ export function modelRotation(record, row, footprint) {
   return !(row[10] & 4) || row[10] & (1 | 128) ? row[7] || 0 : 0;
 }
 
+const MAX_REACH = 1.3;
+
 export function modelScale(record, size, row, footprint, unitSize = 1) {
   const flags = row[10];
   const radius = row[6];
@@ -112,8 +114,12 @@ export function modelScale(record, size, row, footprint, unitSize = 1) {
     x = (footprint?.[2] || nominal) / nominal;
     z = (footprint?.[3] || nominal) / nominal;
   } else {
-    // `fit` is the authored body diameter; weapons and wings may reach past it.
-    x = z = (2 * radius) / (record.fit || Math.max(size.x, size.z));
+    // `fit` is the authored body diameter; weapons and wings may reach past it,
+    // but only so far: wide stances and wings shrink to stay near their radius.
+    const reach = Math.max(size.x, size.z);
+    x = z =
+      (2 * radius) /
+      (record.fit ? Math.max(record.fit, reach / MAX_REACH) : reach);
   }
   const progress = row[9] == null ? 1 : 0.25 + 0.75 * row[9];
   const visual =

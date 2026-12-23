@@ -78,8 +78,11 @@ scrubbing backwards always restores the exact earlier surface state.
 
 - **Facing:** reported facing rotates unit meshes; buildings and resources stay
   grid-aligned. Facing is not derived from movement or orders.
-- **Unit size** (1–3×, default 2×, stored in the browser) scales mobile player
+- **Unit size** (1–3×, default 1.5×, stored in the browser) scales mobile player
   units, picking and overlays, not buildings, resources, ground rings or radii.
+  The full factor applies up to radius 0.5; larger units gain the same absolute
+  width instead, so a tank at 2× grows from 1.75 to 2.75 cells, not 3.5. Weapons,
+  wings and legs may reach 1.3× past the body diameter.
 - **Geysers** under a reported grounded gas building at the same site are hidden.
   This is a display rule, not an inference that the resource was removed.
 - **Burrowed** variants show the regular mesh at 35% opacity. `WidowMineBurrowed`

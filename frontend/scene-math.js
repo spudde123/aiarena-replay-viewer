@@ -45,7 +45,7 @@ export function decodeGrid(grid) {
   return bytes;
 }
 
-export const DEFAULT_UNIT_SIZE = 2;
+export const DEFAULT_UNIT_SIZE = 1.5;
 
 export function unitSize(value) {
   const number =
@@ -58,6 +58,10 @@ export function unitSize(value) {
     : DEFAULT_UNIT_SIZE;
 }
 
+// Units up to this radius (Marine, Zergling, Roach-sized bodies) get the full slider
+// size; larger ones gain the same absolute width, since they already read well.
+const FULL_SCALE_RADIUS = 0.5;
+
 export function unitVisualScale(
   row,
   isPlayer,
@@ -66,7 +70,11 @@ export function unitVisualScale(
 ) {
   // Burrowed body silhouettes may grow; their independent ground rings stay fixed.
   const fixed = 4 | 8 | 16 | 32 | 64 | 128 | 256 | 512 | (model ? 0 : 2);
-  return isPlayer && !(row[10] & fixed) ? unitSize(requested) : 1;
+  if (!isPlayer || row[10] & fixed) {
+    return 1;
+  }
+  const share = Math.min(1, FULL_SCALE_RADIUS / row[6]);
+  return 1 + (unitSize(requested) - 1) * share;
 }
 
 const GAS_BUILDINGS = new Set([

@@ -47,8 +47,8 @@ const refinery = () => {
   return r;
 };
 
-test('visual size defaults to 2 and validates saved slider values', () => {
-  assert.equal(DEFAULT_UNIT_SIZE, 2);
+test('visual size defaults to 1.5 and validates saved slider values', () => {
+  assert.equal(DEFAULT_UNIT_SIZE, 1.5);
   for (const value of [
     null,
     undefined,
@@ -62,7 +62,7 @@ test('visual size defaults to 2 and validates saved slider values', () => {
     Infinity,
     'bad',
   ]) {
-    assert.equal(unitSize(value), 2);
+    assert.equal(unitSize(value), 1.5);
   }
   assert.equal(unitSize('1'), 1);
   assert.equal(unitSize('2'), 2);
@@ -73,7 +73,7 @@ test('visual size defaults to 2 and validates saved slider values', () => {
 
 test('only non-building player units grow, not resources, neutrals or state markers', () => {
   const r = row();
-  assert.equal(unitVisualScale(r, true), 2);
+  assert.equal(unitVisualScale(r, true), 1.5);
   assert.equal(unitVisualScale(r, false, 2), 1);
   for (const flags of [2, 4, 8, 16, 32, 64, 128, 256, 512, 1 | 4, 128 | 4]) {
     r[10] = flags;
@@ -81,6 +81,22 @@ test('only non-building player units grow, not resources, neutrals or state mark
   }
   r[10] = 1;
   assert.equal(unitVisualScale(r, true, 2), 2);
+});
+
+test('large units grow by the same width as small ones, keeping size order', () => {
+  const width = (radius, size) => {
+    const r = row();
+    r[6] = radius;
+    return 2 * radius * unitVisualScale(r, true, size);
+  };
+  assert.equal(width(0.375, 2), 1.5);
+  assert.equal(width(0.875, 2), 2.75); // tank: 1.75 cells plus 1, not 3.5
+  assert.equal(width(0.875, 1), 1.75);
+  const widths = [0.375, 0.5, 0.625, 0.875, 1, 1.25].map((v) => width(v, 2));
+  assert.deepEqual(
+    widths,
+    [...widths].sort((a, b) => a - b),
+  );
 });
 
 test('mobile model scaling leaves building and neutral dimensions unchanged', () => {

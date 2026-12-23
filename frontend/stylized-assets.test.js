@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { unitVisualScale } from './scene-math.js';
 import {
   assetKey,
   flattenModel,
@@ -352,8 +353,9 @@ test('actual flying models preserve their visual center at all unit sizes', asyn
     const baseline = modelPresentation(record, r, null, 1);
     for (const size of [1, 1.4, 2, 3]) {
       const body = modelPresentation(record, r, null, size);
+      const grown = unitVisualScale(r, true, size, true);
       assert.ok(Math.abs(body.center - baseline.center) < 1e-6, name);
-      assert.ok(Math.abs(body.height - baseline.height * size) < 1e-6, name);
+      assert.ok(Math.abs(body.height - baseline.height * grown) < 1e-6, name);
     }
     geometry.dispose();
   }
@@ -675,12 +677,16 @@ test('static models fill their exact map footprint and never overhang it', async
 });
 
 test('unit bodies scale by their authored fit, not by protruding weapons', () => {
-  const size = new THREE.Vector3(3.4, 2, 2);
+  const size = new THREE.Vector3(2.4, 2, 2);
   const r = row();
   assert.deepEqual(
     modelScale({ role: 'unit', fit: 2 }, size, r, null),
     [0.5, 0.5, 0.5],
   );
+  // A sieged tank's legs may not make it much wider than its reported size.
+  const wide = new THREE.Vector3(3.8, 2, 2);
+  const [scale] = modelScale({ role: 'unit', fit: 2 }, wide, r, null);
+  assert.ok(Math.abs(scale * 3.8 - 2 * r[6] * 1.3) < 1e-9);
   for (const record of manifest.models) {
     assert.equal(record.fit, record.role === 'unit' ? 2 : undefined);
   }
