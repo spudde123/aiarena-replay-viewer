@@ -15,6 +15,7 @@ import {
   groundTilt,
   presentationRow,
   renderWorld,
+  spanZoom,
   stateHint,
   terrainGeometry,
   world,
@@ -363,4 +364,22 @@ test('cloak bits change only the look, never motion or type handling', () => {
   assert.equal(cloakHint(0), '');
   assert.equal(cloakHint(1024), 'cloaked');
   assert.equal(cloakHint(1024 | 2048), 'cloaked, detected');
+});
+
+test('spanZoom fits the span in both directions of any frame', () => {
+  const tilt = 0.8;
+  for (const [w, h] of [
+    [240, 120],
+    [120, 240],
+    [120, 120],
+  ]) {
+    for (const span of [15, 30, 60]) {
+      const zoom = spanZoom(span, w, h, tilt);
+      assert.ok(w / zoom > span * 1.2, `width ${w}x${h} span ${span}`);
+      assert.ok(h / zoom / tilt > span * 1.2, `height ${w}x${h} span ${span}`);
+    }
+  }
+  // A single event has no size; keep its surroundings in view.
+  assert.equal(spanZoom(0, 120, 120, tilt), spanZoom(12, 120, 120, tilt));
+  assert.equal(spanZoom(256, 60, 60, 1), 0.35);
 });

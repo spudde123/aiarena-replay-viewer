@@ -423,3 +423,153 @@ test('TimelinePlayer halts cleanly on 404 chunk or manifest without retrying in 
   assert.equal(timers.length, 0, '404 manifest must not schedule another poll');
   assert.ok(errors.some((m) => m.includes('Return to the lobby')));
 });
+
+// Combat rows: [tag, type, owner, x, y, z, radius, facing, health, build, flags].
+const combatTypes = new Map([
+  [48, 'Marine'],
+  [73, 'Zealot'],
+  [45, 'SCV'],
+  [18, 'CommandCenter'],
+  [268, 'MULE'],
+]);
+const fighter = (tag, type, owner, x, y, health = 1, flags = 0) => [
+  tag,
+  type,
+  owner,
+  x,
+  y,
+  10,
+  0.5,
+  0,
+  health,
+  1,
+  flags,
+  null,
+];
+const combatFrame = (loop, rows, vitals = {}) => ({
+  game_loop: loop,
+  unitsByTag: new Map(rows.map((r) => [r[0], r])),
+  detailsByTag: new Map(
+    Object.entries(vitals).map(([tag, v]) => [tag, [tag, 1, 73, null, v]]),
+  ),
+});
+const combat = (frames, deaths = [], start = 0, end = 100, available = true) =>
+  structuredClone(
+    loadDecoder().combatBounds(
+      frames,
+      { deaths_available: available, deaths },
+      combatTypes,
+      start,
+      end,
+    ),
+  );
+
+test('combatBounds boxes hurt units and matched deaths', () => {
+  const frames = [
+    combatFrame(0, [
+      fighter('1', 48, 1, 50, 60),
+      fighter('2', 73, 2, 56, 62),
+      fighter('3', 45, 1, 52, 70),
+    ]),
+    combatFrame(8, [
+      fighter('1', 48, 1, 51, 60, 0.5),
+      fighter('2', 73, 2, 56, 62),
+    ]),
+  ];
+  assert.deepEqual(combat(frames, [[5, 1, 'SCV']]), {
+    start_loop: 0,
+    end_loop: 100,
+    center: { x: 51.5, y: 65 },
+    min: { x: 51, y: 60 },
+    max: { x: 52, y: 70 },
+    span: 10,
+    events: 2,
+  });
+});
+
+test('combatBounds counts shield loss but not healing or changed maximums', () => {
+  const zealot = [fighter('2', 73, 2, 56, 62)];
+  const hit = (before, after) =>
+    combat([
+      combatFrame(0, zealot, { 2: before }),
+      combatFrame(8, zealot, { 2: after }),
+    ]);
+  assert.equal(hit([100, 100, 50, 50], [100, 100, 20, 50]).events, 1);
+  assert.equal(hit([90, 100, 20, 50], [100, 100, 50, 50]), null);
+  assert.equal(hit([100, 100, 50, 50], [80, 80, 50, 50]), null);
+});
+
+test('combatBounds ignores quiet changes that look like losses', () => {
+  const before = [
+    fighter('1', 45, 1, 50, 60),
+    fighter('2', 18, 1, 40, 60, 0.3, 4),
+    fighter('3', 268, 1, 45, 60),
+    fighter('4', 48, 1, 47, 60),
+    fighter('5', 48, 0, 20, 20),
+  ];
+  const after = [
+    // Hurt worker, burning building, expired MULE, loaded marine, neutral unit.
+    fighter('1', 45, 1, 50, 60, 0.5),
+    fighter('2', 18, 1, 40, 60, 0.2, 4),
+    fighter('5', 48, 0, 20, 20, 0.5),
+  ];
+  const frames = [combatFrame(0, before), combatFrame(8, after)];
+  // The same type died, but another player's or at another time.
+  const deaths = [
+    [4, 1, 'MULE'],
+    [5, 2, 'Marine'],
+    [40, 1, 'Marine'],
+  ];
+  assert.equal(combat(frames, deaths), null);
+  assert.equal(combat(frames, [[5, 1, 'Marine']]).events, 1);
+  assert.equal(combat(frames, [[5, 1, 'Marine']], 0, 100, false), null);
+});
+
+test('combatBounds keeps to its window and to the busiest of two fights', () => {
+  const at = (loop, health) =>
+    combatFrame(loop, [
+      fighter('1', 48, 1, 20, 20, health),
+      fighter('2', 48, 1, 24, 20, health),
+      fighter('3', 48, 2, 150, 140, health),
+    ]);
+  const frames = [at(0, 1), at(8, 0.8), at(16, 0.6)];
+  const both = combat(frames);
+  assert.deepEqual([both.events, both.span], [4, 4]);
+  assert.deepEqual(both.center, { x: 22, y: 20 });
+  assert.equal(
+    combat(frames, [], 8, 16).events,
+    2,
+    'start capture is baseline',
+  );
+  assert.equal(combat(frames, [], 0, 7), null);
+  assert.equal(combat(frames, [], 16, 90), null);
+});
+
+test('TimelinePlayer.combatBounds loads its chunks without moving playback', async () => {
+  const context = vm.createContext({ window: {} });
+  vm.runInContext(source, context);
+  const player = context.window.TimelinePlayer;
+  player.manifest = {
+    chunks: [0, 16, 32].map((start_loop) => ({ start_loop })),
+  };
+  player.typeNames = combatTypes;
+  player.bootstrap = { replay: null };
+  const at = (loop, health) =>
+    combatFrame(loop, [fighter('1', 48, 1, 20, 20, health)]);
+  const chunks = [
+    { frames: [at(0, 1), at(8, 1)] },
+    { frames: [at(16, 0.9), at(24, 0.8)] },
+  ];
+  const loaded = [];
+  player.loadChunk = async (index) => {
+    loaded.push(index);
+    return chunks[index];
+  };
+  // The drop between chunks counts too.
+  assert.equal((await player.combatBounds(8, 24)).events, 2);
+  assert.deepEqual(loaded, [0, 1]);
+  assert.deepEqual(
+    [player.playheadLoop, player.currentChunkIndex, player.positionRequest],
+    [0, 0, 0],
+  );
+});

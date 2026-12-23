@@ -101,7 +101,10 @@ const CONTROL_COMMANDS = [
   'focus_point',
   'get_roster',
   'focus_unit',
+  'get_combat_bounds',
 ];
+// 30 game-seconds: at most a few chunks per request.
+const MAX_COMBAT_WINDOW = 672;
 
 function replayControlState() {
   const manifest = timelinePlayer.manifest;
@@ -253,8 +256,34 @@ function installReplayControl() {
       }
       return reply(null, { roster: timelinePlayer.roster(query) });
     }
+    if (data.command === 'get_combat_bounds') {
+      const { start_loop: start, end_loop: end } = data;
+      if (
+        !Number.isSafeInteger(start) ||
+        !Number.isSafeInteger(end) ||
+        start < timelinePlayer.manifest.chunks[0].start_loop ||
+        end < start
+      ) {
+        return reply('invalid_loop');
+      }
+      if (end - start > MAX_COMBAT_WINDOW) {
+        return reply('invalid_arg');
+      }
+      if (end > current.buffered_loops) {
+        return reply(
+          current.bake_status === 'ready' ? 'invalid_loop' : 'not_buffered',
+        );
+      }
+      try {
+        const bounds = await timelinePlayer.combatBounds(start, end);
+        return reply(null, { bounds });
+      } catch {
+        return reply('unavailable');
+      }
+    }
     if (data.command === 'focus_point') {
       const zoom = data.zoom === undefined ? null : data.zoom;
+      const span = data.span === undefined ? null : data.span;
       if (
         typeof data.x !== 'number' ||
         typeof data.y !== 'number' ||
@@ -272,10 +301,16 @@ function installReplayControl() {
       ) {
         return reply('invalid_arg');
       }
+      if (
+        span !== null &&
+        (zoom !== null || !Number.isFinite(span) || span < 0 || span > 256)
+      ) {
+        return reply('invalid_arg');
+      }
       if (typeof window.TacticalView?.focusPoint !== 'function') {
         return reply('unavailable');
       }
-      const moved = window.TacticalView.focusPoint(data.x, data.y, zoom);
+      const moved = window.TacticalView.focusPoint(data.x, data.y, zoom, span);
       return reply(moved?.ok ? null : moved?.error || 'unavailable');
     }
     if (data.command === 'focus_unit') {

@@ -14,6 +14,7 @@ const commands = [
   'focus_point',
   'get_roster',
   'focus_unit',
+  'get_combat_bounds',
 ];
 
 function setup(options = {}) {
@@ -78,8 +79,8 @@ function setup(options = {}) {
     ...options,
   });
   v.run(`
-    window.TacticalView.focusPoint = (x, y, zoom) => {
-      globalThis.__points.push({ x, y, zoom });
+    window.TacticalView.focusPoint = (x, y, zoom, span) => {
+      globalThis.__points.push({ x, y, zoom, span });
       if (x < 0 || y < 0 || x > 200 || y > 200) {
         return { ok: false, error: 'invalid_point' };
       }
@@ -375,6 +376,7 @@ test('get_roster, focus_point, and focus_unit validate inputs and return bounded
     x: 42.5,
     y: 88,
     zoom: 6,
+    span: null,
   });
 
   await send({
@@ -411,4 +413,89 @@ test('get_roster, focus_point, and focus_unit validate inputs and return bounded
     opts: { silent: true },
   });
   assert.deepEqual(v.sent.at(-1), { type: 'select', tag: '4294967297' });
+});
+
+test('focus_point fits a span of map cells instead of a zoom', async () => {
+  const { v, send, replies } = setup();
+  v.run('globalThis.__points = [];');
+  v.present(capture(4, 24, true));
+  const at = { command: 'focus_point', timeline_id: timelineId, x: 10, y: 20 };
+  for (const extra of [
+    { span: -1 },
+    { span: 257 },
+    { span: '15' },
+    { span: 15, zoom: 4 },
+  ]) {
+    await send({ ...at, ...extra });
+    assert.equal(replies.pop().reply.error, 'invalid_arg');
+  }
+  assert.equal(v.run('globalThis.__points.length'), 0);
+  await send({ ...at, span: 15 });
+  assert.equal(replies.pop().reply.ok, true);
+  assert.deepEqual(structuredClone(v.run('globalThis.__points.at(-1)')), {
+    x: 10,
+    y: 20,
+    zoom: null,
+    span: 15,
+  });
+});
+
+test('get_combat_bounds checks its window and never touches playback', async () => {
+  const asked = [];
+  let result = { center: { x: 5, y: 6 }, span: 4, events: 2 };
+  const manifest = {
+    timeline_id: timelineId,
+    status: 'baking',
+    duration_loops: 5000,
+    buffered_loops: 2000,
+    chunks: [{ start_loop: 8 }],
+  };
+  const { v, send, replies } = setup({
+    timeline: {
+      manifest,
+      async combatBounds(start, end) {
+        asked.push([start, end]);
+        if (result instanceof Error) {
+          throw result;
+        }
+        return result;
+      },
+    },
+  });
+  v.present(capture(4, 24, true));
+  const ask = {
+    command: 'get_combat_bounds',
+    timeline_id: timelineId,
+    start_loop: 100,
+    end_loop: 772,
+  };
+  for (const [args, error] of [
+    [{ timeline_id: 'old' }, 'wrong_timeline'],
+    [{ start_loop: undefined }, 'invalid_loop'],
+    [{ start_loop: 100.5 }, 'invalid_loop'],
+    [{ start_loop: 0 }, 'invalid_loop'],
+    [{ end_loop: 99 }, 'invalid_loop'],
+    [{ end_loop: 773 }, 'invalid_arg'],
+    [{ start_loop: 1900, end_loop: 2001 }, 'not_buffered'],
+  ]) {
+    await send({ ...ask, ...args });
+    assert.equal(replies.pop().reply.error, error, JSON.stringify(args));
+  }
+  manifest.status = 'ready';
+  await send({ ...ask, start_loop: 1900, end_loop: 2001 });
+  assert.equal(replies.pop().reply.error, 'invalid_loop');
+  assert.equal(asked.length, 0);
+
+  await send(ask);
+  assert.deepEqual(asked, [[100, 772]]);
+  assert.deepEqual(replies.pop().reply.bounds, result);
+  result = null;
+  await send(ask);
+  const quiet = replies.pop().reply;
+  assert.equal(quiet.ok, true);
+  assert.equal(quiet.bounds, null);
+  result = new Error('chunk unavailable');
+  await send(ask);
+  assert.equal(replies.pop().reply.error, 'unavailable');
+  assert.equal(v.sent.length, 0);
 });

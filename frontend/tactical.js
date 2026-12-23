@@ -20,6 +20,7 @@ import {
   groundTilt,
   presentationRow,
   renderWorld,
+  spanZoom,
   stateHint,
   terrainGeometry,
   unitSize,
@@ -538,7 +539,7 @@ class TacticalView {
       `Focused ${this.types.get(row[1])?.[1] || 'unit'} · #${row[0]}`;
     return true;
   }
-  focusPoint(x, y, zoom = null) {
+  focusPoint(x, y, zoom = null, span = null) {
     if (!this.active || !this.terrain || !this.camera || !this.controls) {
       return { ok: false, error: 'unavailable' };
     }
@@ -563,8 +564,15 @@ class TacticalView {
         this.heightBytes[cy * width + cx] * this.terrain.height_scale
       : 0;
     const point = new THREE.Vector3(x, surface, -y);
-    if (zoom !== null) {
-      this.camera.zoom = zoom;
+    if (zoom !== null || span !== null) {
+      this.camera.zoom =
+        zoom ??
+        spanZoom(
+          span,
+          this.camera.right - this.camera.left,
+          this.camera.top - this.camera.bottom,
+          this.camera.position.clone().sub(this.controls.target).normalize().y,
+        );
       this.camera.updateProjectionMatrix();
     }
     const delta = point.clone().sub(this.controls.target);

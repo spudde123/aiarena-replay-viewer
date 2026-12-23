@@ -571,3 +571,12 @@ export function terrainGeometry(bytes, width, height, scale, offset) {
   }
   return { positions, cells };
 }
+
+// Zoom that shows a square of `span` map cells in the current frame, with some
+// surroundings. `tilt` is the sine of the camera's height above the horizon:
+// looking down at an angle fits more ground vertically.
+export function spanZoom(span, viewWidth, viewHeight, tilt) {
+  const cells = Math.max(12, span) * 1.3;
+  const fit = Math.min(viewWidth, viewHeight / Math.max(0.2, tilt)) / cells;
+  return Math.min(20, Math.max(0.35, fit));
+}

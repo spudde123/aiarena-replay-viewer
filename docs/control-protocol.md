@@ -80,8 +80,14 @@ requests when changing or reloading the iframe.
   by one capture across chunks if needed, and waits until the paused capture is
   presented.
 - `focus_point` takes `timeline_id`, finite SC2 map coordinates `x` and `y`
-  within terrain bounds, and optional `zoom` (`0.35`–`20`), panning the camera
-  to that spot without changing playback.
+  within terrain bounds, and either optional `zoom` (`0.35`–`20`) or optional
+  `span` (`0`–`256` map cells to fit in view, with some margin, whatever the frame
+  size), panning the camera to that spot without changing playback. Sending both
+  `zoom` and `span` is an `invalid_arg`.
+- `get_combat_bounds` is read-only (allowed while a seek is pending; it moves
+  neither playback nor the camera). It takes `timeline_id` and integer
+  `start_loop` and `end_loop` inside the buffered range, at most 672 loops (30
+  game-seconds) apart, and attaches `bounds` to the reply; see below.
 - `get_roster` is read-only (allowed while a seek is pending). It takes
   `timeline_id` and optional `search` (string, max 64 chars), `player`, `type`,
   and `page` (non-negative safe integers), and attaches a paginated `roster`
@@ -93,8 +99,29 @@ requests when changing or reloading the iframe.
 
 ```json
 {"channel":"sc2-replay-control","version":1,"kind":"request","id":"jump-1","command":"seek_and_pause","timeline_id":"a101_s8_p0","loop":19}
-{"channel":"sc2-replay-control","version":1,"kind":"result","id":"jump-1","ok":true,"state":{"timeline_id":"a101_s8_p0","match_id":"101","frame_id":3,"game_loop":16,"paused":true,"speed":1,"buffered_loops":160,"duration_loops":640,"bake_status":"baking","commands":["get_state","seek_and_pause","set_paused","step","focus_point","get_roster","focus_unit"]},"error":null}
+{"channel":"sc2-replay-control","version":1,"kind":"result","id":"jump-1","ok":true,"state":{"timeline_id":"a101_s8_p0","match_id":"101","frame_id":3,"game_loop":16,"paused":true,"speed":1,"buffered_loops":160,"duration_loops":640,"bake_status":"baking","commands":["get_state","seek_and_pause","set_paused","step","focus_point","get_roster","focus_unit","get_combat_bounds"]},"error":null}
 ```
+
+`bounds` says where units fought in that window, in SC2 map coordinates, or is
+`null` when nothing was found. `center` is the middle of the `min`/`max` box and
+`span` its longer side, so `center` and `span` can go straight to `focus_point`:
+
+```json
+{"bounds":{"start_loop":8000,"end_loop":8336,"center":{"x":76.5,"y":88},"min":{"x":69,"y":81},"max":{"x":84,"y":95},"span":15,"events":23}}
+```
+
+- Consecutive captures are compared. One event is counted each time an army unit
+  has fewer health or shield points than in the capture before, and once for every
+  unit, worker or structure that vanished and has a matching owner, type and time
+  in the replay's reported `deaths`.
+- Not counted: damage to workers and structures (Terran structures burn on their
+  own), units that merely vanish (into gas structures or transports), and
+  units that end by themselves, such as MULEs, larvae, broodlings and locusts.
+- Only events within 15 cells of the busiest spot form the box, so simultaneous
+  fights elsewhere on the map are left out.
+- It is a framing aid, not a battle log. Self-inflicted losses such as Stimpack
+  count, attacks on structures count only once something dies, and without
+  reported deaths only damage is used.
 
 IDs are 1–64 ASCII letters, digits, underscores, or hyphens. Invalid envelopes
 and untrusted senders are ignored. An unsuccessful reply has `ok:false` and an

@@ -284,6 +284,142 @@
     };
   }
 
+  // Fights: where units were hurt or killed between captures. Losing health is
+  // compared in points when details are reported, so shields count too.
+  const COMBAT_RADIUS = 15;
+  const WORKERS = new Set(['SCV', 'Probe', 'Drone', 'DroneBurrowed', 'MULE']);
+  // These end on their own (timers, hatching), so their death says nothing.
+  const TRANSIENT =
+    /^(MULE|Larva|Egg|Broodling|Locust|Interceptor|AutoTurret|AdeptPhaseShift|DisruptorPhased|KD8Charge|Changeling)/;
+
+  function hurt(before, after, oldDetail, newDetail) {
+    if (Array.isArray(oldDetail) && Array.isArray(newDetail)) {
+      const [health, healthMax, shield, shieldMax] = oldDetail[4];
+      const [newHealth, newHealthMax, newShield, newShieldMax] = newDetail[4];
+      const dropped = (a, b, aMax, bMax) =>
+        typeof a === 'number' &&
+        typeof b === 'number' &&
+        aMax === bMax &&
+        b < a;
+      return (
+        dropped(health, newHealth, healthMax, newHealthMax) ||
+        dropped(shield, newShield, shieldMax, newShieldMax)
+      );
+    }
+    return (
+      before[1] === after[1] &&
+      before[8] !== null &&
+      after[8] !== null &&
+      after[8] < before[8]
+    );
+  }
+
+  function combatEvents(frames, replay, typeNames, startLoop, endLoop) {
+    const deaths = (replay?.deaths_available && replay.deaths) || [];
+    const used = new Set();
+    const events = [];
+    let previous = null;
+    for (const frame of frames) {
+      if (frame.game_loop > endLoop) {
+        break;
+      }
+      if (previous && frame.game_loop > startLoop) {
+        const lo = upperBound(deaths, (d) => d[0], previous.game_loop);
+        const hi = upperBound(deaths, (d) => d[0], frame.game_loop);
+        for (const [tag, before] of previous.unitsByTag) {
+          const owner = before[2];
+          if (owner < 1 || owner > 15) {
+            continue;
+          }
+          const name = typeNames.get(before[1]) || '';
+          const after = frame.unitsByTag.get(tag);
+          if (after) {
+            if (
+              !(before[10] & 4) &&
+              !WORKERS.has(name) &&
+              hurt(
+                before,
+                after,
+                previous.detailsByTag.get(tag),
+                frame.detailsByTag.get(tag),
+              )
+            ) {
+              events.push([after[3], after[4]]);
+            }
+            continue;
+          }
+          // Units also vanish into gas buildings and transports, so a missing
+          // unit only counts when the replay reports a matching death.
+          if (TRANSIENT.test(name)) {
+            continue;
+          }
+          for (let i = lo; i < hi; i++) {
+            if (
+              !used.has(i) &&
+              deaths[i][1] === owner &&
+              deaths[i][2] === name
+            ) {
+              used.add(i);
+              events.push([before[3], before[4]]);
+              break;
+            }
+          }
+        }
+      }
+      previous = frame;
+    }
+    return events;
+  }
+
+  function combatBounds(frames, replay, typeNames, startLoop, endLoop) {
+    const events = combatEvents(frames, replay, typeNames, startLoop, endLoop);
+    if (!events.length) {
+      return null;
+    }
+    // Two fights at once should not become one box across the map: keep the
+    // events around the busiest spot. Whole cells keep long fights cheap.
+    const cells = new Map();
+    for (const [x, y] of events) {
+      const key = `${Math.floor(x)},${Math.floor(y)}`;
+      const cell = cells.get(key);
+      if (cell) {
+        cell.count++;
+      } else {
+        cells.set(key, { x, y, count: 1 });
+      }
+    }
+    const near = (a, x, y) => Math.hypot(a.x - x, a.y - y) <= COMBAT_RADIUS;
+    let best = null;
+    let most = 0;
+    for (const spot of cells.values()) {
+      let count = 0;
+      for (const cell of cells.values()) {
+        if (near(spot, cell.x, cell.y)) {
+          count += cell.count;
+        }
+      }
+      if (count > most) {
+        most = count;
+        best = spot;
+      }
+    }
+    const inside = events.filter(([x, y]) => near(best, x, y));
+    const xs = inside.map((e) => e[0]);
+    const ys = inside.map((e) => e[1]);
+    const min = { x: Math.min(...xs), y: Math.min(...ys) };
+    const max = { x: Math.max(...xs), y: Math.max(...ys) };
+    const round = (v) => Math.round(v * 1000) / 1000;
+    return {
+      start_loop: startLoop,
+      end_loop: endLoop,
+      center: { x: round((min.x + max.x) / 2), y: round((min.y + max.y) / 2) },
+      min,
+      max,
+      span: round(Math.max(max.x - min.x, max.y - min.y)),
+      events: inside.length,
+    };
+  }
+
   function rosterRow(item, typeNames) {
     if (!Array.isArray(item)) {
       return item;
@@ -992,6 +1128,24 @@
         : null;
     }
 
+    // Read-only: loads the chunks a window needs without moving playback.
+    async combatBounds(startLoop, endLoop) {
+      const first = this.chunkForLoop(startLoop);
+      const last = this.chunkForLoop(endLoop);
+      const chunks = await Promise.all(
+        Array.from({ length: last - first + 1 }, (_, i) =>
+          this.loadChunk(first + i),
+        ),
+      );
+      return combatBounds(
+        chunks.flatMap((chunk) => chunk.frames),
+        this.bootstrap?.replay,
+        this.typeNames,
+        startLoop,
+        endLoop,
+      );
+    }
+
     roster(query) {
       const chunk = this.chunks.get(this.currentChunkIndex);
       const frame = chunk?.frames[this.currentFrameIndex] || null;
@@ -1004,6 +1158,7 @@
     expandDetail,
     evaluateReplay,
     filterRoster,
+    combatBounds,
   };
   window.TimelinePlayer = new TimelinePlayer();
 })();
