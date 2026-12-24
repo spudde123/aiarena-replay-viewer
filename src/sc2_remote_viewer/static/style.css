@@ -441,7 +441,7 @@ h1 {
   position: relative;
   background: #080e16;
   width: 100%;
-  height: max(360px, calc(100dvh - 240px));
+  height: max(360px, calc(100svh - 240px));
   overflow: hidden;
   isolation: isolate;
 }
@@ -643,13 +643,14 @@ progress::-webkit-progress-value {
 progress::-moz-progress-bar {
   background: var(--blue);
 }
-.progress-caption:not(:has(span:not(:empty))) {
+.embed .progress-caption:not(:has(span:not(:empty))) {
   display: none;
 }
 .progress-caption {
   display: flex;
   justify-content: space-between;
   gap: 10px;
+  min-height: 14px;
   font-size: 9px;
   color: var(--muted);
   margin-top: 6px;
@@ -808,6 +809,9 @@ progress::-moz-progress-bar {
   align-items: start;
   gap: 20px;
 }
+.analysis {
+  overflow-anchor: none;
+}
 .sidebar {
   display: grid;
   gap: 16px;
@@ -849,9 +853,13 @@ progress::-moz-progress-bar {
   align-items: center;
   gap: 10px;
 }
+.player-identity > div {
+  min-width: 0;
+}
 .race-monogram {
   width: 30px;
   height: 30px;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   font:
@@ -865,14 +873,21 @@ progress::-moz-progress-bar {
 .player-name {
   font-size: 16px;
   letter-spacing: -0.2px;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .player-race {
   font-size: 10px;
   color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .player-sample {
   margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
   text-align: right;
   font-size: 10px;
   color: var(--muted);
@@ -1884,15 +1899,15 @@ tbody th:first-child {
   padding: 8px;
 }
 .theater .viewport {
-  height: calc(100dvh - 150px);
+  height: calc(100svh - 150px);
 }
 /* Player cards sit between map and controls here; leave room for both. */
 @media (min-width: 601px) and (max-width: 900px) {
   .viewport {
-    height: max(340px, calc(100dvh - 435px));
+    height: max(340px, calc(100svh - 435px));
   }
   .theater .viewport {
-    height: max(340px, calc(100dvh - 310px));
+    height: max(340px, calc(100svh - 310px));
   }
   .scene-surface > .player-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1978,7 +1993,7 @@ tbody th:first-child {
     padding-inline: 28px;
   }
   .viewport {
-    height: max(420px, calc(100dvh - 240px));
+    height: max(420px, calc(100svh - 240px));
   }
 }
 @media (max-width: 900px) {
@@ -2027,7 +2042,7 @@ tbody th:first-child {
     max-width: 240px;
   }
   .viewport {
-    height: max(420px, 65dvh);
+    height: max(420px, 65svh);
   }
   .player-strip {
     grid-template-columns: 1fr;

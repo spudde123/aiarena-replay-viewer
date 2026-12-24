@@ -392,3 +392,33 @@ test('map inventory is read-only, capture-paired, and updates existing rows in p
   ui.render(next);
   assert.match(table.textContent, /No observed types/);
 });
+
+test('economy updates existing table rows in place without remounting', () => {
+  const ui = harness();
+  const first = state([]);
+  first.panels.players[0].stats = {
+    sample_loop: 160,
+    minerals: 100,
+    vespene: 25,
+    mineral_income: 420,
+    vespene_income: 120,
+    workers: 16,
+    supply_used: 18,
+    supply_cap: 23,
+  };
+  ui.render(first);
+  const container = ui.get('#economy-content');
+  const table = container.children[0].children[0];
+  const row = table.children[1].children[0];
+  assert.match(row.textContent, /100 M/);
+  assert.match(row.textContent, /18 \/ 23/);
+  const next = structuredClone(first);
+  next.panels.players[0].stats.sample_loop = 320;
+  next.panels.players[0].stats.minerals = 350;
+  next.panels.players[0].stats.supply_used = 24;
+  ui.render(next);
+  assert.equal(container.children[0].children[0], table);
+  assert.equal(table.children[1].children[0], row);
+  assert.match(row.textContent, /350 M/);
+  assert.match(row.textContent, /24 \/ 23/);
+});

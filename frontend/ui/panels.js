@@ -172,46 +172,84 @@ export function initPanels({
     });
   }
 
+  let economyView = null;
   function economy(data) {
     const container = $('#economy-content');
     if (!data?.players?.length) {
+      economyView = null;
       empty(
         container,
         'An SC2 replay adds resource banks, income, supply and worker counts for both players.',
       );
       return;
     }
-    const rows = data.players.map((player) => {
+    const key = JSON.stringify(
+      data.players.map((p) => [p.id, p.name, p.color]),
+    );
+    if (economyView?.key !== key) {
+      const wrapper = el('div', 'table-scroll');
+      const tbl = el('table');
+      const head = el('thead');
+      const hr = el('tr');
+      [
+        'PLAYER',
+        'RESOURCE BANK',
+        'INCOME / MIN',
+        'WORKERS',
+        'SUPPLY',
+        'SAMPLE',
+      ].forEach((header) => {
+        const th = el('th', '', header);
+        th.scope = 'col';
+        hr.append(th);
+      });
+      head.append(hr);
+      tbl.append(head);
+      const body = el('tbody');
+      const rows = data.players.map((player) => {
+        const row = el('tr');
+        const playerCell = el('th');
+        playerCell.scope = 'row';
+        playerCell.append(identity(player));
+        const makePairCell = () => {
+          const td = el('td');
+          const span = el('span', 'resource-pair');
+          const min = el('span', 'mineral', '');
+          const gas = el('span', 'gas', '');
+          span.append(min, el('span', 'muted', ' / '), gas);
+          td.append(span);
+          return { td, min, gas };
+        };
+        const bank = makePairCell();
+        const income = makePairCell();
+        const workers = el('td', '', '');
+        const supply = el('td', '', '');
+        const sample = el('td', '', '');
+        row.append(playerCell, bank.td, income.td, workers, supply, sample);
+        body.append(row);
+        return { bank, income, workers, supply, sample };
+      });
+      tbl.append(body);
+      wrapper.append(tbl);
+      const note = el('p', 'sample-note', '');
+      container.replaceChildren(wrapper, note);
+      economyView = { key, rows, note };
+    }
+    data.players.forEach((player, index) => {
       const s = player.stats;
-      return [
-        identity(player),
-        pair(s ? { minerals: s.minerals, vespene: s.vespene } : null),
-        pair(
-          s ? { minerals: s.mineral_income, vespene: s.vespene_income } : null,
-        ),
-        fmt(s?.workers),
-        `${fmt(s?.supply_used)} / ${fmt(s?.supply_cap)}`,
-        s ? time(s.sample_loop) : '—',
-      ];
+      const row = economyView.rows[index];
+      setText(row.bank.min, `${fmt(s?.minerals)} M`);
+      setText(row.bank.gas, `${fmt(s?.vespene)} V`);
+      setText(row.income.min, `${fmt(s?.mineral_income)} M`);
+      setText(row.income.gas, `${fmt(s?.vespene_income)} V`);
+      setText(row.workers, fmt(s?.workers));
+      setText(row.supply, `${fmt(s?.supply_used)} / ${fmt(s?.supply_cap)}`);
+      setText(row.sample, s ? time(s.sample_loop) : '—');
     });
-    container.replaceChildren(
-      table(
-        [
-          'PLAYER',
-          'RESOURCE BANK',
-          'INCOME / MIN',
-          'WORKERS',
-          'SUPPLY',
-          'SAMPLE',
-        ],
-        rows,
-      ),
-      el(
-        'p',
-        'sample-note',
-        data.error ||
-          'Updated every ~7s from replay tracker data. "—" means unavailable.',
-      ),
+    setText(
+      economyView.note,
+      data.error ||
+        'Updated every ~7s from replay tracker data. "—" means unavailable.',
     );
   }
 
