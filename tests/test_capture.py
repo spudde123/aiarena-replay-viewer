@@ -2,17 +2,14 @@ from dataclasses import FrozenInstanceError
 
 import pytest
 
-from sc2_remote_viewer.capture import LatestFrame, Sample
+from sc2_remote_viewer.capture import Sample
 from sc2_remote_viewer.demo import demo_sample, demo_terrain
 
 
-def test_capture_is_immutable_and_latest_slot_replaces_without_history():
-    slot = LatestFrame()
-    for i in range(100):
-        slot.publish(Sample(i, float(i)))
-    assert slot.count == 100 and slot.sample.game_loop == 99
+def test_capture_is_immutable():
+    sample = Sample(99, 99.0)
     with pytest.raises(FrozenInstanceError):
-        slot.sample.game_loop = 0
+        sample.game_loop = 0
 
 
 def test_synthetic_demo_keeps_scene_details_and_targets_capture_paired():

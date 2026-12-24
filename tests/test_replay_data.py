@@ -1,6 +1,5 @@
 from dataclasses import replace
 
-from sc2_remote_viewer.demo import demo_sample
 from sc2_remote_viewer.replay_data import (
     Chat,
     Death,
@@ -12,9 +11,10 @@ from sc2_remote_viewer.replay_data import (
     Tracker,
     parse_tracker,
     participants_from_details,
+    read_mpq_file,
     resource_losses,
 )
-from sc2_remote_viewer.snapshots import replay_snapshot
+from sc2_remote_viewer.timeline import replay_panels_at
 
 
 def event(kind, loop=0, **values):
@@ -46,9 +46,11 @@ def replay(tracker=None, chat=()):
         (Participant(7, "Bob"), Participant(3, "Alice")),
         tracker,
         chat,
-        tuple(d.loop for d in tracker.deaths),
-        tuple(c.loop for c in chat),
     )
+
+
+def panels_at(data, loop):
+    return replay_panels_at(data.export_timeline(), loop, 1, None)
 
 
 def test_signed_loss_categories_and_missing_fields():
@@ -66,9 +68,9 @@ def test_signed_loss_categories_and_missing_fields():
     assert resource_losses(stats, "Technology") == Resources(37, 25)
     assert resource_losses(stats, "Army") == Resources(0, 0)
     sample = Economy.read(13120, stats)
-    assert sample.public(13121)["total_losses"] == {"minerals": 37, "vespene": 25}
+    assert sample.raw_public()["total_losses"] == {"minerals": 37, "vespene": 25}
     del stats["m_scoreValueMineralsFriendlyFireEconomy"]
-    public = Economy.read(13120, stats).public(13120)
+    public = Economy.read(13120, stats).raw_public()
     assert public["losses"]["economy"] is None
     assert public["total_losses"] is None
     assert public["minerals"] is None
@@ -80,18 +82,16 @@ def test_signed_loss_categories_and_missing_fields():
 def test_preceding_samples_independent_noncontiguous_players_and_supply():
     a = (economy(1), economy(160, 200))
     b = (economy(10, 100),)
-    data = replay(
-        Tracker((PlayerTimeline(3, a, (1, 160)), PlayerTimeline(7, b, (10,))))
-    )
-    assert all(player["stats"] is None for player in data.at(0)["players"])
-    at_159 = data.at(159)["players"]
+    data = replay(Tracker((PlayerTimeline(3, a), PlayerTimeline(7, b))))
+    assert all(player["stats"] is None for player in panels_at(data, 0)["players"])
+    at_159 = panels_at(data, 159)["players"]
     assert [p["id"] for p in at_159] == [7, 3]
     assert at_159[1]["stats"]["minerals"] == 50
     assert at_159[1]["stats"]["supply_used"] == 13.5
-    assert data.at(160)["players"][1]["stats"]["minerals"] == 200
-    assert data.at(159)["players"][0]["stats"]["sample_loop"] == 10
+    assert panels_at(data, 160)["players"][1]["stats"]["minerals"] == 200
+    assert panels_at(data, 159)["players"][0]["stats"]["sample_loop"] == 10
     # Repeated/backward queries are pure; no future cache leaks.
-    assert data.at(1)["players"][0]["stats"] is None
+    assert panels_at(data, 1)["players"][0]["stats"] is None
 
 
 def test_lifecycle_priority_ownership_type_changes_and_recycle_identity():
@@ -115,7 +115,7 @@ def test_lifecycle_priority_ownership_type_changes_and_recycle_identity():
     tracker = parse_tracker(events)
     assert tracker.deaths_available
     assert tracker.deaths == (Death(2, 7, "FactoryFlying"), Death(3, 7, "Marine"))
-    assert replay(tracker).at(2)["recent_deaths"] == [
+    assert panels_at(replay(tracker), 2)["recent_deaths"] == [
         {"player_id": 7, "name": "FactoryFlying", "count": 1}
     ]
 
@@ -128,18 +128,18 @@ def test_recent_window_exact_boundaries_and_unavailable_not_empty():
         Death(337, 3, "Marine"),
     )
     data = replay(Tracker(deaths=deaths))
-    assert data.at(0)["recent_deaths"] == [
+    assert panels_at(data, 0)["recent_deaths"] == [
         {"player_id": 3, "name": "Marine", "count": 1}
     ]
-    assert data.at(336)["recent_deaths"] == [
+    assert panels_at(data, 336)["recent_deaths"] == [
         {"player_id": 3, "name": "Marine", "count": 1},
         {"player_id": 7, "name": "Factory", "count": 1},
     ]
-    assert data.at(1000)["recent_deaths"] == []
+    assert panels_at(data, 1000)["recent_deaths"] == []
     broken = parse_tracker([unit("SUnitDiedEvent")])
-    assert replay(broken).at(0)["recent_deaths"] is None
-    assert replay(Tracker()).at(0)["recent_deaths"] == []
-    assert replace(data, tracker=None).at(0)["recent_deaths"] is None
+    assert panels_at(replay(broken), 0)["recent_deaths"] is None
+    assert panels_at(replay(Tracker()), 0)["recent_deaths"] == []
+    assert panels_at(replace(data, tracker=None), 0)["recent_deaths"] is None
 
 
 def test_participants_join_by_protocol_id_and_slot_not_alliance_or_list_order():
@@ -164,22 +164,17 @@ def test_participants_join_by_protocol_id_and_slot_not_alliance_or_list_order():
     assert players[1].race == "Terran"
 
 
-def test_chat_no_future_bounded_history_and_safe_snapshot_pairing():
+def test_chat_no_future_bounded_history_and_export_timeline():
     messages = tuple(Chat(i, 3, f"<script>{i}</script>", 0) for i in range(140))
     data = replay(chat=messages)
     assert (
-        data.at(0)["chat"][0]["message"] == "<script>0</script>"
+        panels_at(data, 0)["chat"][0]["message"] == "<script>0</script>"
     )  # frontend uses textContent
-    assert len(data.at(128)["chat"]) == 128
-    assert data.at(128)["chat_omitted"] == 1
-    assert data.at(10)["chat_omitted"] == 0
-    assert data.at(10)["chat"][-1]["game_loop"] == 10
-    capture = demo_sample(10)
-    snapshot = replay_snapshot(data, capture, 42)
-    assert snapshot["panels"]["game_loop"] == 10
-    assert snapshot["panels"]["frame_id"] == 42
-    assert snapshot["panels"]["timing"] == "capture_boundary"
-    assert replay_snapshot(None, capture, 42)["panels"] is None
+    assert len(panels_at(data, 128)["chat"]) == 128
+    assert panels_at(data, 128)["chat_omitted"] == 1
+    assert panels_at(data, 10)["chat_omitted"] == 0
+    assert panels_at(data, 10)["chat"][-1]["game_loop"] == 10
+    assert replay_panels_at(None, 10, 42, None) is None
 
 
 def test_participants_handle_explicit_null_color():
@@ -198,11 +193,9 @@ def test_read_mpq_file_rejects_oversized_declared_block_before_decompress():
 
     import pytest
 
-    from sc2_remote_viewer.replay_data import _read_mpq_file
-
     archive = Mock()
     archive.get_hash_table_entry.return_value = SimpleNamespace(block_table_index=0)
     archive.block_table = [SimpleNamespace(size=65 * 1024 * 1024)]
     with pytest.raises(ValueError, match="exceeds local parsing limit"):
-        _read_mpq_file(archive, "replay.tracker.events", 64 * 1024 * 1024, "Tracker")
+        read_mpq_file(archive, "replay.tracker.events", 64 * 1024 * 1024, "Tracker")
     archive.read_file.assert_not_called()

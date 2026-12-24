@@ -1,11 +1,9 @@
 """Owned, bounded raw unit inspection. Tags stay decimal strings on the wire.
 
-This is latest-capture HTML inspection, not RGB picking or SC2 unit commands.
+This is latest-capture inspection data, not RGB picking or SC2 unit commands.
 """
 
 import math
-import re
-from bisect import bisect_left
 from dataclasses import dataclass
 
 from s2clientprotocol import raw_pb2
@@ -15,18 +13,6 @@ from .production import Catalog, Product
 MAX_UNITS = 2048
 MAX_ORDERS = 16
 MAX_PASSENGERS = 32
-PAGE_SIZE = 40
-MAX_TAG = (1 << 64) - 1
-_SEP_RE = re.compile(r"[\s_-]+")
-_TAG_RE = re.compile(r"[1-9][0-9]{0,19}")
-
-
-def valid_tag(value):
-    return (
-        isinstance(value, str)
-        and _TAG_RE.fullmatch(value) is not None
-        and int(value) <= MAX_TAG
-    )
 
 
 def number(proto, name):
@@ -62,9 +48,6 @@ class Position:
     x: float
     y: float
     z: float | None = None
-
-    def public(self):
-        return {"x": self.x, "y": self.y, "z": self.z}
 
 
 def position(proto):
@@ -109,19 +92,6 @@ class Order:
     target_name: str | None = None
     target_position: Position | None = None
 
-    def public(self):
-        return {
-            "ability_id": self.ability_id,
-            "name": self.name,
-            "progress": self.progress,
-            "product": self.product.public() if self.product else None,
-            "target_tag": str(self.target_tag) if self.target_tag else None,
-            "target_name": self.target_name,
-            "target_position": self.target_position.public()
-            if self.target_position
-            else None,
-        }
-
 
 @dataclass(frozen=True)
 class Unit:
@@ -146,149 +116,13 @@ class Unit:
     container_tag: int | None = None
     focus_position: Position | None = None
 
-    def row(self):
-        return {
-            "tag": str(self.tag),
-            "player_id": self.player_id,
-            "type_id": self.product.id,
-            "name": self.product.name,
-            "is_structure": self.product.is_structure,
-            "health": self.vitals.health,
-            "health_max": self.vitals.health_max,
-            "build_progress": self.build_progress,
-            "loaded": self.container_tag is not None,
-        }
-
-    def public(self):
-        return {
-            **self.row(),
-            "vitals": {
-                "health": self.vitals.health,
-                "health_max": self.vitals.health_max,
-                "shield": self.vitals.shield,
-                "shield_max": self.vitals.shield_max,
-                "energy": self.vitals.energy,
-                "energy_max": self.vitals.energy_max,
-            },
-            "position": self.position.public() if self.position else None,
-            "upgrades": dict(zip(("attack", "armor", "shield"), self.upgrades)),
-            "assigned_harvesters": self.harvesters[0],
-            "ideal_harvesters": self.harvesters[1],
-            "cargo_taken": self.cargo[0],
-            "cargo_max": self.cargo[1],
-            "flying": self.flying,
-            "burrowed": self.burrowed,
-            "hallucination": self.hallucination,
-            "cloaked": self.cloaked,
-            "detected": self.detected,
-            "orders": [order.public() for order in self.orders]
-            if self.orders is not None
-            else None,
-            "omitted_orders": self.omitted_orders,
-            "passengers": [str(tag) for tag in self.passengers],
-            "omitted_passengers": self.omitted_passengers,
-            "container_tag": str(self.container_tag) if self.container_tag else None,
-            "can_focus": self.focus_position is not None,
-            "focus_source": ("transport" if self.container_tag else "unit")
-            if self.focus_position
-            else None,
-        }
-
 
 @dataclass(frozen=True)
 class UnitScene:
     units: tuple[Unit, ...] = ()
-    tags: tuple[int, ...] = ()
     available: bool = True
     omitted_units: int = 0
     error: str | None = None
-
-    def find(self, tag):
-        if not self.available:
-            return None
-        index = bisect_left(self.tags, tag)
-        return (
-            self.units[index]
-            if index < len(self.tags) and self.tags[index] == tag
-            else None
-        )
-
-    def roster(self, page=0, player=None, type_id=None, search=""):
-        needle = _SEP_RE.sub("", search.casefold())
-        exact_tag = None
-        if needle.startswith("#") and needle[1:].isdigit():
-            exact_tag = needle[1:]
-        norm_names: dict[int, str] = {}
-
-        def matches(u):
-            if exact_tag is not None:
-                return str(u.tag) == exact_tag
-            if not needle:
-                return True
-            pid = u.product.id
-            name = norm_names.get(pid)
-            if name is None:
-                name = _SEP_RE.sub("", u.product.name.casefold())
-                norm_names[pid] = name
-            return needle in name or needle in str(u.tag)
-
-        values = [
-            u
-            for u in (self.units if self.available else ())
-            if (player is None or u.player_id == player)
-            and (type_id is None or u.product.id == type_id)
-            and matches(u)
-        ]
-        values.sort(key=lambda u: (u.player_id, u.product.name.casefold(), u.tag))
-        pages = max(1, (len(values) + PAGE_SIZE - 1) // PAGE_SIZE)
-        page = max(0, min(page, pages - 1))
-        return {
-            "available": self.available,
-            "error": self.error,
-            "omitted_units": self.omitted_units,
-            "page": page,
-            "page_size": PAGE_SIZE,
-            "pages": pages,
-            "total": len(values),
-            "items": [
-                u.row() for u in values[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
-            ],
-        }
-
-
-def parse_roster_query(query):
-    pairs = list(query.items())
-    if len(pairs) != len({key for key, _ in pairs}) or set(query) - {
-        "page",
-        "player",
-        "type",
-        "search",
-    }:
-        raise ValueError("Unexpected or duplicate unit query fields")
-    result = {
-        "page": 0,
-        "player": None,
-        "type_id": None,
-        "search": query.get("search", "").strip(),
-    }
-    if len(result["search"]) > 80 or any(ord(c) < 32 for c in result["search"]):
-        raise ValueError("Search must be at most 80 printable characters")
-    for key, output, maximum in [
-        ("page", "page", 100000),
-        ("player", "player", (1 << 32) - 1),
-        ("type", "type_id", (1 << 32) - 1),
-    ]:
-        if key not in query:
-            continue
-        value = query[key]
-        if (
-            not re.fullmatch(r"0|[1-9][0-9]{0,9}", value)
-            or int(value) > maximum
-            or (key != "page" and int(value) == 0)
-        ):
-            raise ValueError(f"Invalid {key} filter")
-        result[output] = int(value)
-    return result
 
 
 def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UNITS):
@@ -424,34 +258,4 @@ def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UN
                 focus_position=point,
             )
     units = tuple(records[tag] for tag in sorted(records))
-    return UnitScene(units, tuple(u.tag for u in units), omitted_units=omitted)
-
-
-def selection_snapshot(scene, tag, loop, frame_id):
-    base = {
-        "selected_tag": tag,
-        "game_loop": loop,
-        "frame_id": frame_id,
-        "timing": "capture_boundary",
-        "omitted_units": scene.omitted_units if scene else 0,
-    }
-    if scene is None or not scene.available:
-        return {
-            **base,
-            "status": "unavailable",
-            "unit": None,
-            "error": (scene.error or "Unit inspection data unavailable")
-            if scene
-            else "Unit inspection requires a raw SC2 observation",
-        }
-    if tag is None:
-        return {**base, "status": "none", "unit": None, "error": None}
-    unit = scene.find(int(tag))
-    return {
-        **base,
-        "status": "reported" if unit else "not_reported",
-        "unit": unit.public() if unit else None,
-        "error": None
-        if unit
-        else "Not in this bounded observation; hidden, carried, removed or omitted does not imply dead",
-    }
+    return UnitScene(units, omitted_units=omitted)

@@ -293,7 +293,6 @@ async def test_real_numeric_scene_capture_and_cleanup(tmp_path):
         assert adapter.terrain.footprints
         assert adapter.terrain.ranged_types
         assert all(len(row) == 12 for row in first.scene.units)
-        assert first.scene.visibility.width == adapter.terrain.heights.width
         assert first.scene.creep.height == adapter.terrain.heights.height
         await adapter.step(2)
         second, _ = await adapter.observe()
@@ -344,7 +343,7 @@ def test_weapon_cooldown_is_captured_without_inventing_missing_zero(value, expec
     assert scene.units[0][11] == expected
     raw_value.units[0].weapon_cooldown = 99
     assert scene.units[0][11] == expected
-    assert scene.public()["units"][0][0] == str((1 << 53) + 1)
+    assert scene.units[0][0] == str((1 << 53) + 1)
 
 
 def test_grid_bytes_bits_orientation_and_bounds():
@@ -400,10 +399,7 @@ def test_raw_scene_visibility_cargo_neutrals_vitals_and_immutability():
     assert scene.units[1][8] == pytest.approx(35 / 45, abs=0.001)
     value.units[0].pos.x = 99
     assert scene.units[1][3] == 1
-    packet = scene.public((scene.visibility, scene.creep))
-    assert packet["visibility"] is None and packet["visibility_available"]
-    assert packet["creep"] is None and packet["creep_available"]
-    assert scene.public()["visibility"] is not None
+    assert scene.creep is not None
     value.units[0].passengers.add(tag=2, unit_type=341)
     assert len(capture_scene(value, catalog()).units) == 1
     capped = capture_scene(observation(), catalog(), max_units=0)
@@ -419,8 +415,7 @@ def test_scene_missing_maps_and_invalid_positions_are_not_invented():
     value.units[0].pos.x = float("nan")
     scene = capture_scene(value, catalog())
     assert not scene.units
-    assert not scene.public()["visibility_available"]
-    assert not scene.public()["creep_available"]
+    assert scene.creep is None
 
 
 async def test_adapter_observe_builds_scene_and_units_from_raw_observation(

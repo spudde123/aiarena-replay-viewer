@@ -89,8 +89,8 @@ def demo_sample(tick):
     return Sample(
         tick,
         time.monotonic(),
-        units=UnitScene(units, tuple(u.tag for u in units)),
-        scene=Scene(rows, None, None),
+        units=UnitScene(units),
+        scene=Scene(rows, None),
     )
 
 
@@ -226,8 +226,8 @@ def populate_demo_timeline(
             loop,
             float(i),
             activity=activity,
-            units=UnitScene(units, tuple(u.tag for u in units)),
-            scene=Scene(rows, None, creep),
+            units=UnitScene(units),
+            scene=Scene(rows, creep),
         )
         builder.add(frame_id, sample)
         is_last = i == len(loops) - 1

@@ -20,32 +20,15 @@ from s2clientprotocol import sc2api_pb2 as pb
 from .capture import Sample
 from .errors import MissingSC2BuildError, ProcessingTimeoutError, SC2EngineError
 from .production import Activity, Catalog, capture_activity
-from .replay_data import Participant, ReplayData, load_replay
+from .replay_data import Participant, ReplayData, load_replay, read_mpq_file
 from .scene import capture_observation_scene, capture_terrain
 from .units import UnitScene, capture_units
-
-
-def _bounded_mpq_read(archive, name: str, limit: int) -> bytes | None:
-    if hasattr(archive, "get_hash_table_entry") and hasattr(archive, "block_table"):
-        hash_entry = archive.get_hash_table_entry(name)
-        if hash_entry is None:
-            return None
-        if 0 <= hash_entry.block_table_index < len(archive.block_table):
-            block = archive.block_table[hash_entry.block_table_index]
-            if block.size > limit:
-                raise ValueError(f"{name} exceeds size limit")
-    data = archive.read_file(name)
-    if data is not None and len(data) > limit:
-        raise ValueError(f"{name} exceeds size limit")
-    return data
 
 
 def replay_version(replay: Path) -> tuple[str, str]:
     with replay.open("rb") as file:
         archive = mpyq.MPQArchive(file, listfile=False)
-        metadata_bytes = _bounded_mpq_read(
-            archive, "replay.gamemetadata.json", 1024 * 1024
-        )
+        metadata_bytes = read_mpq_file(archive, "replay.gamemetadata.json", 1024 * 1024)
     if metadata_bytes is None:
         raise ValueError("Replay is missing replay.gamemetadata.json metadata")
     metadata = json.loads(metadata_bytes)

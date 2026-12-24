@@ -215,9 +215,24 @@ def test_compact_detail_round_trip_and_zero_delta_on_movement():
     row1_f1 = ("1001", 48, 1, 12.5, 21.0, 8.0, 0.5, 0, 1.0, 1.0, 0, None)
     row3 = ("1003", 54, 1, 15.0, 15.0, 12.0, 1.0, 0, 1.0, 1.0, 1, None)
 
-    for u, r in ((u1_f0, row1_f0), (loaded, None), (transport, row3)):
-        compact = encode_compact_detail(u, r, type_names)
-        assert decode_compact_detail(compact, r, type_names) == u.public()
+    d1 = decode_compact_detail(
+        encode_compact_detail(u1_f0, row1_f0, type_names), row1_f0, type_names
+    )
+    assert d1["tag"] == "1001" and d1["name"] == "Marine"
+    assert d1["position"] == {"x": 10.25, "y": 20.5, "z": 8.0}
+    assert d1["upgrades"] == {"attack": 1, "armor": 0, "shield": 0}
+    assert d1["orders"][0]["target_position"] == {"x": 30.0, "y": 40.0, "z": None}
+    d2 = decode_compact_detail(
+        encode_compact_detail(loaded, None, type_names), None, type_names
+    )
+    assert d2["loaded"] and d2["position"] is None and d2["orders"] is None
+    assert d2["focus_source"] == "transport" and d2["container_tag"] == "1003"
+    d3 = decode_compact_detail(
+        encode_compact_detail(transport, row3, type_names), row3, type_names
+    )
+    assert (
+        d3["cargo_taken"] == 1 and d3["cargo_max"] == 8 and d3["passengers"] == ["1002"]
+    )
 
     b = ChunkBuilder(type_names=type_names)
     b.add(
@@ -225,8 +240,8 @@ def test_compact_detail_round_trip_and_zero_delta_on_movement():
         Sample(
             0,
             0.0,
-            units=UnitScene((u1_f0, loaded, transport), (1001, 1002, 1003)),
-            scene=Scene((row1_f0, row3), None, None),
+            units=UnitScene((u1_f0, loaded, transport)),
+            scene=Scene((row1_f0, row3), None),
         ),
     )
     b.add(
@@ -234,8 +249,8 @@ def test_compact_detail_round_trip_and_zero_delta_on_movement():
         Sample(
             8,
             0.1,
-            units=UnitScene((u1_f1, loaded, transport), (1001, 1002, 1003)),
-            scene=Scene((row1_f1, row3), None, None),
+            units=UnitScene((u1_f1, loaded, transport)),
+            scene=Scene((row1_f1, row3), None),
         ),
     )
     chunk = b.finish(0)

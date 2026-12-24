@@ -122,9 +122,6 @@ def test_missing_feature_creep_never_falls_back_to_unusable_observer_raw():
     scene = capture_observation_scene(ob, None, terrain())
     assert scene.units == original.units
     assert scene.creep is None
-    assert not scene.public()["creep_available"]
-    # Feature visibility is deliberately ignored; raw visibility stays unchanged.
-    assert scene.visibility == original.visibility == Grid(2, 2, bytes(4))
 
 
 def test_changed_zero_and_missing_creep_clear_old_capture_without_inventing_deaths():
@@ -135,14 +132,12 @@ def test_changed_zero_and_missing_creep_clear_old_capture_without_inventing_deat
     assert terrain().public()["creep_source"] == "feature_minimap"
     ob.feature_layer_data.minimap_renders.creep.CopyFrom(image([[0, 0], [0, 0]]))
     empty = capture_observation_scene(ob, None, terrain())
-    packet = empty.public((first.visibility, first.creep))
-    assert packet["creep_available"] and packet["creep"] is not None
+    assert empty.creep is not None
+    assert empty.creep != first.creep
     assert empty.creep.data == bytes(4)
-    assert empty.public((empty.visibility, empty.creep))["creep"] is None
     ob.feature_layer_data.minimap_renders.ClearField("creep")
     missing = capture_observation_scene(ob, None, terrain())
     assert missing.creep is None and missing.units == first.units
-    assert not missing.public((empty.visibility, empty.creep))["creep_available"]
 
 
 def test_player_perspective_keeps_its_existing_raw_creep():

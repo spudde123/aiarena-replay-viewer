@@ -1,4 +1,4 @@
-"""Immutable raw capture and a capacity-one slot; no game video buffers."""
+"""Immutable raw capture; no game video buffers."""
 
 from dataclasses import dataclass
 
@@ -14,13 +14,3 @@ class Sample:
     activity: Activity | None = None
     units: UnitScene | None = None
     scene: Scene | None = None
-
-
-class LatestFrame:
-    def __init__(self):
-        self.sample: Sample | None = None
-        self.count = 0
-
-    def publish(self, sample: Sample):
-        self.sample = sample
-        self.count += 1

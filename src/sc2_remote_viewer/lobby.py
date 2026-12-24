@@ -92,6 +92,9 @@ class Lobby:
     def _source_name(self) -> str:
         return "arena"
 
+    def _find_cached(self, match_key: str) -> dict | None:
+        return self.store.find_by_match(match_key, step=self.step, player=self.player)
+
     def request(self, value):
         if self.stopping:
             raise ValueError("Server is stopping")
@@ -115,7 +118,7 @@ class Lobby:
             raise ValueError(
                 "Replay engine cleanup failed; an operator must restart the service"
             )
-        existing = self.store.find_by_match(value, step=self.step, player=self.player)
+        existing = self._find_cached(value)
         if existing is not None:
             self.store.touch(existing["timeline_id"])
             return {

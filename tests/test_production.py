@@ -1,20 +1,17 @@
 import json
-from dataclasses import FrozenInstanceError, replace
+from dataclasses import FrozenInstanceError
 
 import pytest
 from s2clientprotocol import data_pb2 as data
 from s2clientprotocol import raw_pb2 as raw
 from s2clientprotocol import sc2api_pb2 as pb
 
-from sc2_remote_viewer.demo import demo_sample
 from sc2_remote_viewer.production import (
     Activity,
     Catalog,
     Product,
     capture_activity,
 )
-from sc2_remote_viewer.replay_data import Participant, ReplayData
-from sc2_remote_viewer.snapshots import replay_snapshot
 
 
 def ability(id, name, remap=0):
@@ -352,25 +349,17 @@ def test_owned_activity_remains_paired_to_its_capture_and_not_newer_observation(
     c = catalog()
     units = [unit(type=21, orders=[order(560, 0.5)])]
     old = capture_activity(units, c, (3, 7))
-    frame = replace(demo_sample(123), activity=old)
     units[0].orders[0].progress = 0.9
     units[0].owner = 7
     newer = capture_activity(units, c, (3, 7))
     assert newer.production[0].player_id == 7
     assert old.production[0].player_id == 3
     assert old.production[0].progress == (0.5,)
-    replay = ReplayData(
-        "fixture", "map", 75689, 1000, (Participant(3, "Alice"), Participant(7, "Bob"))
-    )
-    snapshot = replay_snapshot(replay, frame, 42)["panels"]
-    assert snapshot["activity"]["game_loop"] == snapshot["game_loop"] == 123
-    assert snapshot["activity"]["frame_id"] == snapshot["frame_id"] == 42
-    assert snapshot["activity"]["production"][0]["progress"] == [0.5]
-    assert snapshot["activity"]["production"][0]["player_id"] == 3
-    unavailable = replace(
-        frame, activity=Activity(available=False, error="Missing raw data")
-    )
-    snapshot = replay_snapshot(replay, unavailable, 43)["panels"]["activity"]
-    assert not snapshot["available"]
-    assert snapshot["production"] == snapshot["inventory"] == []
-    assert snapshot["error"] == "Missing raw data"
+    pub = old.public(123, 42)
+    assert pub["game_loop"] == 123 and pub["frame_id"] == 42
+    assert pub["production"][0]["progress"] == [0.5]
+    assert pub["production"][0]["player_id"] == 3
+    unavailable = Activity(available=False, error="Missing raw data").public(123, 43)
+    assert not unavailable["available"]
+    assert unavailable["production"] == unavailable["inventory"] == []
+    assert unavailable["error"] == "Missing raw data"

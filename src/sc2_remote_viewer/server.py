@@ -33,6 +33,16 @@ BROWSER_ASSETS = frozenset(
         "embed.js",
     }
 )
+STATIC_ASSETS = BROWSER_ASSETS | frozenset(
+    {
+        "index.html",
+        "lobby.html",
+        "favicon.svg",
+        "three-LICENSE.txt",
+        "stylized-units.glb",
+        "stylized-units.json",
+    }
+)
 
 
 class RateLimit:
@@ -577,23 +587,7 @@ def create_app(
             name = "lobby.html"
         elif request.path == "/watch":
             name = "index.html"
-        if name not in {
-            "index.html",
-            "lobby.html",
-            "lobby.js",
-            "clips.js",
-            "embed.js",
-            "timeline.js",
-            "app.js",
-            "panels.js",
-            "inspector.js",
-            "style.css",
-            "favicon.svg",
-            "tactical.bundle.js",
-            "three-LICENSE.txt",
-            "stylized-units.glb",
-            "stylized-units.json",
-        }:
+        if name not in STATIC_ASSETS:
             raise web.HTTPNotFound()
         if name in {"index.html", "lobby.html"}:
             page = (STATIC / name).read_text(encoding="utf-8")

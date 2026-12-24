@@ -109,6 +109,22 @@ class LocalLobby(Lobby):
     def _source_name(self) -> str:
         return "local"
 
+    def _find_cached(self, match_key: str) -> dict | None:
+        name = self.arena.files.get(match_key)
+        if not name:
+            return None
+        path = self.arena.directory / name
+        if not self.arena._check_available(path):
+            return None
+        try:
+            tid = local_timeline_id(path, self.step, self.player)
+        except OSError:
+            return None
+        existing = self.store.get(tid)
+        if existing is not None and existing.get("status") in {"baking", "ready"}:
+            return existing
+        return None
+
     async def refresh_catalog(self):
         # Only filesystem metadata is read in the thread; publish atomically on this loop.
         files = await asyncio.to_thread(self.arena.scan)

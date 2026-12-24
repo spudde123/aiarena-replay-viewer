@@ -1,16 +1,12 @@
 """Immutable, protocol-matched replay timelines. Call load_replay off the event loop."""
 
-from bisect import bisect_right
-from collections import Counter
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
-from types import MappingProxyType
 
 import mpyq
 from s2protocol import versions
 
-WINDOW_LOOPS = 336
 CATEGORIES = ("Army", "Economy", "Technology")
 
 
@@ -114,22 +110,11 @@ class Economy:
             "total_losses": total,
         }
 
-    def public(self, current_loop):
-        return {
-            **self.raw_public(),
-            "age_loops": current_loop - self.loop,
-        }
-
 
 @dataclass(frozen=True)
 class PlayerTimeline:
     player_id: int
     samples: tuple[Economy, ...]
-    loops: tuple[int, ...]
-
-    def at(self, loop):
-        index = bisect_right(self.loops, loop) - 1
-        return self.samples[index] if index >= 0 else None
 
 
 @dataclass(frozen=True)
@@ -209,8 +194,7 @@ def parse_tracker(events) -> Tracker:
                     if owner > 0:
                         deaths.append(Death(loop, owner, name))
     timelines = tuple(
-        PlayerTimeline(pid, tuple(values), tuple(v.loop for v in values))
-        for pid, values in sorted(samples.items())
+        PlayerTimeline(pid, tuple(values)) for pid, values in sorted(samples.items())
     )
     return Tracker(timelines, tuple(deaths), tuple(setups), deaths_available)
 
@@ -268,17 +252,10 @@ class ReplayData:
     participants: tuple[Participant, ...]
     tracker: Tracker | None = None
     chat: tuple[Chat, ...] | None = None
-    death_loops: tuple[int, ...] = ()
-    chat_loops: tuple[int, ...] = ()
     error: str | None = None
-    _timelines: MappingProxyType = field(init=False, repr=False, compare=False)
     _participant_ids: frozenset[int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
-        timelines = (
-            {t.player_id: t for t in self.tracker.players} if self.tracker else {}
-        )
-        object.__setattr__(self, "_timelines", MappingProxyType(timelines))
         object.__setattr__(
             self, "_participant_ids", frozenset(p.id for p in self.participants)
         )
@@ -314,46 +291,11 @@ class ReplayData:
             "chat": [c.public() for c in self.chat] if self.chat is not None else None,
         }
 
-    def at(self, loop):
-        timelines = self._timelines
-        players = []
-        ids = self._participant_ids
-        for player in self.participants:
-            timeline = timelines.get(player.id)
-            sample = timeline.at(loop) if timeline else None
-            players.append(
-                {**player.public(), "stats": sample.public(loop) if sample else None}
-            )
-        recent = None
-        if self.tracker and self.tracker.deaths_available:
-            lo, hi = (
-                bisect_right(self.death_loops, loop - WINDOW_LOOPS),
-                bisect_right(self.death_loops, loop),
-            )
-            counts = Counter(
-                (d.owner, d.name) for d in self.tracker.deaths[lo:hi] if d.owner in ids
-            )
-            recent = [
-                {"player_id": owner, "name": name, "count": count}
-                for (owner, name), count in sorted(counts.items())
-            ]
-        chat, omitted = None, 0
-        if self.chat is not None:
-            hi = bisect_right(self.chat_loops, loop)
-            omitted = max(0, hi - 128)
-            chat = [c.public() for c in self.chat[max(0, hi - 128) : hi]]
-        return {
-            "game_loop": loop,
-            "tracker_available": self.tracker is not None,
-            "error": self.error,
-            "players": players,
-            "recent_deaths": recent,
-            "chat": chat,
-            "chat_omitted": omitted,
-        }
 
-
-def _read_mpq_file(archive, name: str, limit: int, label: str) -> bytes | None:
+def read_mpq_file(
+    archive, name: str, limit: int, label: str | None = None
+) -> bytes | None:
+    subject = label or name
     if hasattr(archive, "get_hash_table_entry") and hasattr(archive, "block_table"):
         hash_entry = archive.get_hash_table_entry(name)
         if hash_entry is None:
@@ -362,12 +304,12 @@ def _read_mpq_file(archive, name: str, limit: int, label: str) -> bytes | None:
             block = archive.block_table[hash_entry.block_table_index]
             if block.size > limit:
                 raise ValueError(
-                    f"{label} exceeds local parsing limit ({limit // (1024 * 1024)} MiB)"
+                    f"{subject} exceeds local parsing limit ({limit // (1024 * 1024)} MiB)"
                 )
     data = archive.read_file(name)
     if data is not None and len(data) > limit:
         raise ValueError(
-            f"{label} exceeds local parsing limit ({limit // (1024 * 1024)} MiB)"
+            f"{subject} exceeds local parsing limit ({limit // (1024 * 1024)} MiB)"
         )
     return data
 
@@ -384,13 +326,13 @@ def load_replay(path: Path, participants=()) -> ReplayData:
         protocol = versions.build(
             build
         )  # Never silently decode with the latest schema.
-        details_bytes = _read_mpq_file(
+        details_bytes = read_mpq_file(
             archive, "replay.details", 16 * 1024 * 1024, "Details"
         )
         if details_bytes is None:
             raise ValueError("Replay is missing replay.details")
         details = protocol.decode_replay_details(details_bytes)
-        tracker_bytes = _read_mpq_file(
+        tracker_bytes = read_mpq_file(
             archive, "replay.tracker.events", 64 * 1024 * 1024, "Tracker"
         )
         if tracker_bytes is None:
@@ -403,7 +345,7 @@ def load_replay(path: Path, participants=()) -> ReplayData:
             details, tracker or Tracker(), participants
         )
         chat = None
-        messages = _read_mpq_file(
+        messages = read_mpq_file(
             archive, "replay.message.events", 16 * 1024 * 1024, "Message stream"
         )
         if messages is not None and tracker is not None:
@@ -431,7 +373,5 @@ def load_replay(path: Path, participants=()) -> ReplayData:
             identities,
             tracker,
             chat,
-            tuple(d.loop for d in tracker.deaths) if tracker else (),
-            tuple(c.loop for c in chat) if chat is not None else (),
             "Tracker data is unavailable for this replay" if tracker is None else None,
         )

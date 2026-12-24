@@ -239,18 +239,15 @@ async def test_real_sc2_capture_and_cleanup(tmp_path):
         assert second.units.units
         inspected = second.units.units[0]
         assert inspected.player_id in adapter.participant_ids
-        assert isinstance(inspected.public()["tag"], str)
+        assert isinstance(inspected.tag, int) and inspected.tag > 0
         assert inspected.vitals.health is not None
         assert all(
             g.player_id in adapter.participant_ids for g in second.activity.inventory
         )
         assert adapter.replay_data is not None
         assert adapter.replay_data.participants
-        panels = adapter.replay_data.at(second.game_loop)
-        assert all(
-            p["stats"] is None or p["stats"]["sample_loop"] <= second.game_loop
-            for p in panels["players"]
-        )
+        exported = adapter.replay_data.export_timeline()
+        assert exported["participants"]
         # A repeated observation does not step.
         repeated, _ = await adapter.observe()
         assert repeated.game_loop == second.game_loop
@@ -260,11 +257,6 @@ async def test_real_sc2_capture_and_cleanup(tmp_path):
         assert advanced.activity.available
         import json
 
-        from sc2_remote_viewer.snapshots import replay_snapshot
-
-        snapshot = replay_snapshot(adapter.replay_data, advanced, 42)
-        assert snapshot["panels"]["activity"]["game_loop"] == advanced.game_loop
-        assert snapshot["panels"]["activity"]["frame_id"] == 42
-        json.dumps(snapshot, allow_nan=False)
+        json.dumps(advanced.activity.public(advanced.game_loop, 42), allow_nan=False)
     assert process.returncode is not None
     assert not temp.exists()

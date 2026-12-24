@@ -194,25 +194,8 @@ class Scene:
     # these presentation hints are not collision masks), weapon cooldown or null
     # (reported remaining game loops, not inferred attack events).
     units: tuple
-    visibility: Grid | None
     creep: Grid | None
     omitted: int = 0
-
-    def public(self, previous_maps=None):
-        maps = (self.visibility, self.creep)
-        return {
-            "units": self.units,
-            "omitted_units": self.omitted,
-            "visibility_available": self.visibility is not None,
-            "creep_available": self.creep is not None,
-            "visibility": self.visibility.public()
-            if self.visibility
-            and (previous_maps is None or maps[0] != previous_maps[0])
-            else None,
-            "creep": self.creep.public()
-            if self.creep and (previous_maps is None or maps[1] != previous_maps[1])
-            else None,
-        }
 
 
 def finite(value):
@@ -300,12 +283,9 @@ def capture_scene(
                 else None,
             )
         )
-    visibility = (
-        grid(raw.map_state.visibility) if raw.map_state.HasField("visibility") else None
-    )
     creep = (
         (grid(raw.map_state.creep) if raw.map_state.HasField("creep") else None)
         if creep_override is ...
         else creep_override
     )
-    return Scene(tuple(rows), visibility, creep, omitted)
+    return Scene(tuple(rows), creep, omitted)

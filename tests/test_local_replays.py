@@ -288,3 +288,27 @@ async def test_local_lobby_disables_arena_embed_route(tmp_path):
     manager = LocalLobby(catalog_in(replays_dir), lambda p, k: FakeAdapter(16), store)
     async with TestClient(TestServer(create_app(lobby=manager))) as http:
         assert (await http.get("/embed/123")).status == 404
+
+
+async def test_local_lobby_rebakes_when_replay_file_is_replaced_in_place(tmp_path):
+    replays_dir = tmp_path / "replays"
+    replays_dir.mkdir()
+    catalog = catalog_in(replays_dir)
+    first = catalog.public()[0]["id"]
+    store = TimelineStore(tmp_path / "timelines")
+    manager = LocalLobby(catalog, lambda p, k: FakeAdapter(total_loops=32), store)
+    async with TestClient(TestServer(create_app(lobby=manager))) as http:
+        res1 = await (await http.post("/lobby/queue", json={"match_id": first})).json()
+        assert res1["status"] == "queued"
+        await until(lambda: len(store.entries) == 1 and manager.phase == "idle")
+        first_tid = next(iter(store.entries))
+        # Cache hit while file is unchanged
+        hit = await (await http.post("/lobby/queue", json={"match_id": first})).json()
+        assert hit["status"] == "ready" and hit["timeline_id"] == first_tid
+        # Replace file content in place -> must re-bake with a new timeline_id
+        (replays_dir / "Alpha.SC2Replay").write_bytes(b"replaced-replay-contents")
+        res2 = await (await http.post("/lobby/queue", json={"match_id": first})).json()
+        assert res2["status"] == "queued"
+        await until(lambda: len(store.entries) == 2 and manager.phase == "idle")
+        assert first_tid in store.entries
+        assert any(tid != first_tid for tid in store.entries)
