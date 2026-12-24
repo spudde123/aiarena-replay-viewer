@@ -1,28 +1,12 @@
 # SC2 Remote Replay Viewer
 
-Watch StarCraft II replays together in a browser — primarily built for the
-StarCraft II 4.10 replays used by [AI Arena](https://aiarena.net/). Instead of
-streaming game video, the browser renders the match in 3D directly from
-StarCraft II's raw replay data using custom low-poly models, giving every viewer
-their own camera, unit inspector, and match statistics (without unit animations,
+Watch StarCraft II replays in a browser — built for the StarCraft II 4.10
+replays used by [AI Arena](https://aiarena.net/). Headless StarCraft II
+processes each replay into compact compressed chunks in the background and
+exits; the browser then renders the match in 3D from raw replay data using
+custom low-poly models, giving every viewer independent scrubbing, camera,
+speed, unit inspection, and match insights (without unit animations,
 projectiles, or spell effects).
-
-## Features
-
-- **Full-match scrubbing & independent playback:** Headless StarCraft II
-  processes each replay into compact compressed chunks in the background and
-  then exits. Every viewer gets their own timeline scrubber, play/pause, speed,
-  camera, and unit inspector.
-- **Persistent match library:** Processed timelines are stored in an LRU disk
-  cache (default 500 MB) so viewers can browse, filter, and watch cached matches
-  concurrently while SC2 processes the next queued replay.
-- **Match insights:** Economy, production queue, unit/building inventory,
-  losses, chat, and per-unit vitals and orders synchronized to any scrubbed
-  timestamp.
-- **Local & AI Arena lobbies:** Pick local `.SC2Replay` files from a folder or
-  pull matches by ID from [AI Arena](https://aiarena.net/).
-- **Shareable clips:** Save 10, 15, or 30-second highlights as standalone,
-  unlisted links sliced directly from baked timelines.
 
 ## Quick start (Docker)
 
