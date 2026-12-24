@@ -71,6 +71,17 @@ def _gzip_asset(path: Path, modified: int, changed: int, size: int):
     return gzip.compress(path.read_bytes(), mtime=0)
 
 
+@lru_cache(maxsize=16)
+def _read_static_text(path: Path, modified: int, changed: int, size: int) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def static_text(name: str) -> str:
+    path = STATIC / name
+    info = path.stat()
+    return _read_static_text(path, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
+
+
 async def static_file(request: web.Request, path: Path) -> web.StreamResponse:
     """Serve a browser asset, gzipped when accepted; meshes and bundles shrink 3-4x."""
     headers = {"Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
@@ -344,7 +355,7 @@ def create_app(
             raise web.HTTPNotFound(
                 text="Match timeline unavailable; queue it from the lobby"
             )
-        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        page = static_text("index.html")
         if meta is not None:
             replay = meta.get("replay") or {}
             names = [
@@ -499,7 +510,7 @@ def create_app(
             ) from exc
         except (ValueError, OSError) as exc:
             raise web.HTTPServiceUnavailable(text="Clip is unreadable") from exc
-        page = (STATIC / "index.html").read_text(encoding="utf-8")
+        page = static_text("index.html")
         page = _apply_page_metadata(
             page,
             metadata["title"],
@@ -580,6 +591,7 @@ def create_app(
         finally:
             if resource is not None:
                 await resource.close()
+            await asyncio.to_thread(store.flush_access)
 
     async def file(request):
         name = request.match_info.get("name", "index.html")
@@ -590,7 +602,7 @@ def create_app(
         if name not in STATIC_ASSETS:
             raise web.HTTPNotFound()
         if name in {"index.html", "lobby.html"}:
-            page = (STATIC / name).read_text(encoding="utf-8")
+            page = static_text(name)
             if name == "index.html":
                 page = mark_embed(request, page)
             path = "/watch" if lobby and name == "index.html" else "/"

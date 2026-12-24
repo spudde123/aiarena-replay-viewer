@@ -614,6 +614,7 @@ class TimelineStore:
         self.root = Path(root) if root is not None else None
         self.cache_limit_bytes = cache_limit_bytes
         self.entries: dict[str, dict] = {}
+        self._dirty_access: set[str] = set()
         self._mem_bootstrap: dict[str, bytes] = {}
         self._mem_chunks: dict[str, dict[int, bytes]] = {}
 
@@ -742,24 +743,14 @@ class TimelineStore:
         }
         if self.root is None:
             self._mem_chunks[timeline_id][index] = payload
-            meta["size_bytes"] += len(payload)
         else:
             directory = self._dir(timeline_id)
             _atomic_write_bytes(directory / f"chunk-{index:04d}.json.gz", payload)
-            meta["chunks"].append(chunk_summary)
-            meta["buffered_loops"] = max(meta["buffered_loops"], chunk["end_loop"])
-            meta["duration_loops"] = max(meta["duration_loops"], chunk["end_loop"])
-            meta["frame_count"] += len(chunk["frames"])
-            meta["size_bytes"] = _dir_size(directory)
-            _atomic_write_bytes(
-                directory / "meta.json",
-                json.dumps(meta, ensure_ascii=False).encode("utf-8"),
-            )
-            return meta
         meta["chunks"].append(chunk_summary)
         meta["buffered_loops"] = max(meta["buffered_loops"], chunk["end_loop"])
         meta["duration_loops"] = max(meta["duration_loops"], chunk["end_loop"])
         meta["frame_count"] += len(chunk["frames"])
+        meta["size_bytes"] += len(payload)
         return meta
 
     def finish_bake(self, timeline_id: str) -> dict:
@@ -767,18 +758,20 @@ class TimelineStore:
         meta["status"] = "ready"
         meta["duration_loops"] = max(meta["duration_loops"], meta["buffered_loops"])
         meta["last_accessed"] = time.time()
+        self._dirty_access.discard(timeline_id)
         if self.root is not None:
             directory = self._dir(timeline_id)
-            meta["size_bytes"] = _dir_size(directory)
             _atomic_write_bytes(
                 directory / "meta.json",
                 json.dumps(meta, ensure_ascii=False).encode("utf-8"),
             )
+            meta["size_bytes"] = _dir_size(directory)
             self._prune_lru(protect={timeline_id})
         return meta
 
     def abort_bake(self, timeline_id: str) -> None:
         self.entries.pop(timeline_id, None)
+        self._dirty_access.discard(timeline_id)
         self._mem_bootstrap.pop(timeline_id, None)
         self._mem_chunks.pop(timeline_id, None)
         if self.root is not None:
@@ -838,6 +831,28 @@ class TimelineStore:
         meta = self.entries.get(timeline_id)
         if meta is not None:
             meta["last_accessed"] = time.time()
+            if self.root is not None and meta.get("status") == "ready":
+                self._dirty_access.add(timeline_id)
+
+    def flush_access(self) -> None:
+        if self.root is None or not self._dirty_access:
+            return
+        pending = list(self._dirty_access)
+        self._dirty_access.clear()
+        for tid in pending:
+            meta = self.entries.get(tid)
+            if meta is None or meta.get("status") != "ready":
+                continue
+            directory = self._dir(tid)
+            if not directory.is_dir():
+                continue
+            try:
+                _atomic_write_bytes(
+                    directory / "meta.json",
+                    json.dumps(meta, ensure_ascii=False).encode("utf-8"),
+                )
+            except OSError:
+                log.debug("Could not persist last_accessed for %s", tid, exc_info=True)
 
     def list_public(self) -> list[dict]:
         items = sorted(

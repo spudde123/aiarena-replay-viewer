@@ -14,7 +14,7 @@ from pathlib import Path
 
 import aiohttp
 import mpyq
-from s2clientprotocol import common_pb2
+from s2clientprotocol import common_pb2, raw_pb2
 from s2clientprotocol import sc2api_pb2 as pb
 
 from .capture import Sample
@@ -305,6 +305,13 @@ class SC2Adapter:
     def _analyze_observation(raw, catalog, participant_ids, terrain, activity_error):
         activity = units = scene = None
         activity_exc = units_exc = scene_exc = None
+        raw_units = raw.raw_data.units
+        visible_map = {
+            u.tag: u
+            for u in raw_units
+            if u.tag and u.display_type == raw_pb2.Visible and not u.is_blip
+        }
+        ordered_visible = sorted(visible_map.items())
         if catalog is None:
             activity = Activity(
                 available=False, error=activity_error or "Game data unavailable"
@@ -314,16 +321,26 @@ class SC2Adapter:
                 error="Unit inspection requires game data and a raw observation",
             )
         else:
-            raw_units = raw.raw_data.units
             try:
-                activity = capture_activity(raw_units, catalog, participant_ids)
+                activity = capture_activity(
+                    raw_units,
+                    catalog,
+                    participant_ids,
+                    ordered_visible=ordered_visible,
+                )
             except Exception as exc:
                 activity_exc = exc
                 activity = Activity(
                     available=False, error="Could not analyze this unit observation"
                 )
             try:
-                units = capture_units(raw_units, catalog, participant_ids)
+                units = capture_units(
+                    raw_units,
+                    catalog,
+                    participant_ids,
+                    visible_map=visible_map,
+                    ordered_visible=ordered_visible,
+                )
             except Exception as exc:
                 units_exc = exc
                 units = UnitScene(
@@ -331,7 +348,13 @@ class SC2Adapter:
                 )
         if terrain:
             try:
-                scene = capture_observation_scene(raw, catalog, terrain)
+                scene = capture_observation_scene(
+                    raw,
+                    catalog,
+                    terrain,
+                    visible_map=visible_map,
+                    ordered_visible=ordered_visible,
+                )
             except Exception as exc:
                 scene_exc = exc
         return activity, activity_exc, units, units_exc, scene, scene_exc

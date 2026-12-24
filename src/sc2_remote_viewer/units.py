@@ -125,15 +125,27 @@ class UnitScene:
     error: str | None = None
 
 
-def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UNITS):
+def capture_units(
+    raw_units,
+    catalog: Catalog,
+    participant_ids,
+    max_units=MAX_UNITS,
+    *,
+    visible_map=None,
+    ordered_visible=None,
+):
     participants = frozenset(participant_ids)
     # Target names may include neutral resource nodes, but never a hidden or
     # remembered snapshot target. No protobuf references leave this function.
-    visible = {
-        u.tag: u
-        for u in raw_units
-        if u.tag and u.display_type == raw_pb2.Visible and not u.is_blip
-    }
+    visible = (
+        visible_map
+        if visible_map is not None
+        else {
+            u.tag: u
+            for u in raw_units
+            if u.tag and u.display_type == raw_pb2.Visible and not u.is_blip
+        }
+    )
     loaded_tags = {
         p.tag
         for u in visible.values()
@@ -141,7 +153,8 @@ def capture_units(raw_units, catalog: Catalog, participant_ids, max_units=MAX_UN
         for p in u.passengers
         if p.tag and p.tag != u.tag
     }
-    ordered_visible = sorted(visible.items())
+    if ordered_visible is None:
+        ordered_visible = sorted(visible.items())
     records = {}
     omitted = 0
     for tag, proto in ordered_visible:

@@ -111,7 +111,7 @@ class BakeJob:
                     sample, ended = await self.adapter.observe()
                     if sample is not None and sample.scene is not None:
                         frame_id += 1
-                        builder.add(frame_id, sample)
+                        await asyncio.to_thread(builder.add, frame_id, sample)
                     if len(builder) and (
                         ended
                         or (

@@ -172,16 +172,34 @@ def feature_minimap_creep(image, width: int, height: int) -> Grid | None:
     return Grid(width, height, values[rows[:, None], columns[None, :]].tobytes())
 
 
-def capture_observation_scene(observation, catalog, terrain: Terrain) -> "Scene":
+def capture_observation_scene(
+    observation,
+    catalog,
+    terrain: Terrain,
+    *,
+    visible_map=None,
+    ordered_visible=None,
+) -> "Scene":
     """Optional creep cannot prevent otherwise valid raw unit capture."""
     if terrain.creep_source != "feature_minimap":
-        return capture_scene(observation.raw_data, catalog)
+        return capture_scene(
+            observation.raw_data,
+            catalog,
+            visible_map=visible_map,
+            ordered_visible=ordered_visible,
+        )
     creep = feature_minimap_creep(
         observation.feature_layer_data.minimap_renders.creep,
         terrain.heights.width,
         terrain.heights.height,
     )
-    return capture_scene(observation.raw_data, catalog, creep_override=creep)
+    return capture_scene(
+        observation.raw_data,
+        catalog,
+        creep_override=creep,
+        visible_map=visible_map,
+        ordered_visible=ordered_visible,
+    )
 
 
 @dataclass(frozen=True)
@@ -208,15 +226,23 @@ def capture_scene(
     max_units=MAX_UNITS,
     *,
     creep_override: Grid | None | EllipsisType = ...,
+    visible_map=None,
+    ordered_visible=None,
 ) -> Scene:
-    visible = {
-        u.tag: u
-        for u in raw.units
-        if u.tag and u.display_type == raw_pb2.Visible and not u.is_blip
-    }
+    visible = (
+        visible_map
+        if visible_map is not None
+        else {
+            u.tag: u
+            for u in raw.units
+            if u.tag and u.display_type == raw_pb2.Visible and not u.is_blip
+        }
+    )
     loaded = {p.tag for u in visible.values() for p in u.passengers}
+    if ordered_visible is None:
+        ordered_visible = sorted(visible.items())
     rows, omitted = [], 0
-    for tag, u in sorted(visible.items()):
+    for tag, u in ordered_visible:
         if (
             tag in loaded
             or not u.HasField("pos")

@@ -272,7 +272,12 @@ class Activity:
 
 
 def capture_activity(
-    raw_units, catalog: Catalog, participant_ids, max_groups=MAX_GROUPS
+    raw_units,
+    catalog: Catalog,
+    participant_ids,
+    max_groups=MAX_GROUPS,
+    *,
+    ordered_visible=None,
 ):
     """Copy only owned bounded summaries; never retain protobuf objects.
 
@@ -314,14 +319,17 @@ def capture_activity(
         group[1] += ready
         group[2] += pending
 
-    visible = [
-        u
-        for u in raw_units
-        if u.owner in participants
-        and u.tag
-        and u.display_type == raw_pb2.Visible
-        and not u.is_blip
-    ]
+    if ordered_visible is not None:
+        visible = [u for _, u in ordered_visible if u.owner in participants]
+    else:
+        visible = [
+            u
+            for u in raw_units
+            if u.owner in participants
+            and u.tag
+            and u.display_type == raw_pb2.Visible
+            and not u.is_blip
+        ]
     # Prefer authoritative top-level completed records over passenger duplicates,
     # even if a unit is also listed in one or more visible transports.
     ready_tags = set()
