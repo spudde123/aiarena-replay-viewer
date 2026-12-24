@@ -7,12 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "includes": [
-      "frontend/**/*.js",
-      "src/sc2_remote_viewer/static/*.js",
-      "!src/sc2_remote_viewer/static/tactical.bundle.js",
-      "src/sc2_remote_viewer/static/style.css"
-    ]
+    "includes": ["frontend/**/*.js", "src/sc2_remote_viewer/static/style.css"]
   },
   "formatter": {
     "enabled": true,

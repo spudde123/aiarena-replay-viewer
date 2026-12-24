@@ -1,23 +1,32 @@
-/* Unlisted clips: only this browser's creation history is indexed locally. */
-(() => {
-  const key = 'sc2-created-clips-v1';
-  const valid = (id) =>
-    typeof id === 'string' && /^[A-Za-z0-9_-]{24}$/.test(id);
+/* Unlisted clips: browser-local creation history and offline v2/v1 clip player. */
+
+import {
+  decodeChunk,
+  evaluateReplay,
+  expandDetail,
+  filterRoster,
+} from './timeline.js';
+
+const STORAGE_KEY = 'sc2-created-clips-v1';
+const validClipId = (id) =>
+  typeof id === 'string' && /^[A-Za-z0-9_-]{24}$/.test(id);
+
+export function createClipHistoryStore(storage = globalThis.localStorage) {
   function list() {
     try {
-      const value = JSON.parse(localStorage.getItem(key) || '[]');
+      const value = JSON.parse(storage.getItem(STORAGE_KEY) || '[]');
       return Array.isArray(value)
-        ? value.filter((c) => c && valid(c.id)).slice(0, 500)
+        ? value.filter((c) => c && validClipId(c.id)).slice(0, 500)
         : [];
     } catch (_) {
       return [];
     }
   }
-  window.CreatedClips = {
+  return {
     add(clip) {
       try {
-        localStorage.setItem(
-          key,
+        storage.setItem(
+          STORAGE_KEY,
           JSON.stringify(
             [clip, ...list().filter((c) => c.id !== clip.id)].slice(0, 500),
           ),
@@ -29,61 +38,79 @@
     },
     list,
   };
-  const section = document.getElementById('your-clips');
-  if (section) {
-    let page = 0;
-    let epoch = 0;
-    async function render() {
-      const ownEpoch = ++epoch;
-      const clips = list();
-      const pages = Math.max(1, Math.ceil(clips.length / 10));
-      page = Math.min(page, pages - 1);
-      section.hidden = !clips.length;
-      document.getElementById('clips-page').textContent =
-        `${page + 1} / ${pages}`;
-      document.getElementById('clips-prev').disabled = page === 0;
-      document.getElementById('clips-next').disabled = page + 1 === pages;
-      const rows = clips.slice(page * 10, page * 10 + 10).map((clip) => {
-        const li = document.createElement('li');
-        const a = document.createElement('a');
-        a.href = `/clips/${clip.id}`;
-        a.textContent = `${new Date(clip.created_at * 1000).toLocaleString()} · ${Number(clip.duration).toFixed(1)}s`;
-        li.append(a);
-        return { clip, li };
-      });
-      document
-        .getElementById('created-clips')
-        .replaceChildren(...rows.map((r) => r.li));
-      await Promise.allSettled(
-        rows.map(async ({ clip, li }) => {
-          const response = await fetch(`/clips/${clip.id}/data`, {
-            method: 'HEAD',
-            cache: 'no-store',
-            signal: AbortSignal.timeout(5000),
-          });
-          if (ownEpoch === epoch && response.status === 404) {
-            li.querySelector('a')?.removeAttribute('href');
-            li.textContent +=
-              ' · Removed (only the newest 50 clips are retained)';
-          }
-        }),
-      );
-    }
-    document.getElementById('clips-prev').onclick = () => {
-      page--;
-      render();
-    };
-    document.getElementById('clips-next').onclick = () => {
-      page++;
-      render();
-    };
-    window.addEventListener('storage', render);
+}
+
+export function initClipHistory({
+  document: doc = globalThis.document,
+  window: win = globalThis.window,
+  fetch: fetchFn = (...args) => globalThis.fetch(...args),
+  localStorage: storage = globalThis.localStorage,
+} = {}) {
+  const store = createClipHistoryStore(storage);
+  const section = doc.getElementById('your-clips');
+  if (!section) {
+    return store;
+  }
+  let page = 0;
+  let epoch = 0;
+  async function render() {
+    const ownEpoch = ++epoch;
+    const clips = store.list();
+    const pages = Math.max(1, Math.ceil(clips.length / 10));
+    page = Math.min(page, pages - 1);
+    section.hidden = !clips.length;
+    doc.getElementById('clips-page').textContent = `${page + 1} / ${pages}`;
+    doc.getElementById('clips-prev').disabled = page === 0;
+    doc.getElementById('clips-next').disabled = page + 1 === pages;
+    const rows = clips.slice(page * 10, page * 10 + 10).map((clip) => {
+      const li = doc.createElement('li');
+      const a = doc.createElement('a');
+      a.href = `/clips/${clip.id}`;
+      a.textContent = `${new Date(clip.created_at * 1000).toLocaleString()} · ${Number(clip.duration).toFixed(1)}s`;
+      li.append(a);
+      return { clip, li };
+    });
+    doc
+      .getElementById('created-clips')
+      .replaceChildren(...rows.map((r) => r.li));
+    await Promise.allSettled(
+      rows.map(async ({ clip, li }) => {
+        const response = await fetchFn(`/clips/${clip.id}/data`, {
+          method: 'HEAD',
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5000),
+        });
+        if (ownEpoch === epoch && response.status === 404) {
+          li.querySelector('a')?.removeAttribute('href');
+          li.textContent +=
+            ' · Removed (only the newest 50 clips are retained)';
+        }
+      }),
+    );
+  }
+  doc.getElementById('clips-prev').onclick = () => {
+    page--;
     render();
-  }
-  const match = location.pathname.match(/^\/clips\/([A-Za-z0-9_-]{24})$/);
-  if (!match) {
-    return;
-  }
+  };
+  doc.getElementById('clips-next').onclick = () => {
+    page++;
+    render();
+  };
+  win.addEventListener('storage', render);
+  render();
+  return store;
+}
+
+export function createClipPlayer({
+  clipId,
+  document: doc = globalThis.document,
+  fetch: fetchFn = (...args) => globalThis.fetch(...args),
+  tacticalView = null,
+  requestAnimationFrame: raf = (...args) =>
+    globalThis.requestAnimationFrame(...args),
+  cancelAnimationFrame: cancelRaf = (...args) =>
+    globalThis.cancelAnimationFrame(...args),
+}) {
   let data;
   let frames = [];
   let replayMeta = null;
@@ -103,7 +130,9 @@
   let cachedPacketB = null;
   let rafId = null;
   let stopped = false;
-  const $ = (id) => document.getElementById(id);
+  const $ = (id) => doc.getElementById(id);
+  const view = () => tacticalView || globalThis.window?.TacticalView;
+
   function buildFrameState(frame) {
     if (!isV2) {
       const unit = frame.details.find((u) => u.tag === selected);
@@ -131,10 +160,9 @@
         inspection,
       };
     }
-    const decoder = window.TimelineDecoder;
     const rawUnit = selected ? frame.detailsByTag.get(selected) || null : null;
     const unit = rawUnit
-      ? decoder.expandDetail(
+      ? expandDetail(
           rawUnit,
           frame.unitsByTag?.get(selected) || null,
           typeNames,
@@ -160,7 +188,7 @@
           ? 'Not reported in this captured observation'
           : null,
     };
-    const panels = decoder.evaluateReplay(
+    const panels = evaluateReplay(
       data.replay,
       frame.game_loop,
       frame.frame_id,
@@ -180,6 +208,7 @@
       inspection,
     };
   }
+
   function makePacket(frame, state) {
     if (!isV2) {
       return { ...frame, sequence, state };
@@ -199,6 +228,7 @@
       state,
     };
   }
+
   function present(forceSnap = false) {
     const frame = frames[index];
     const key = `${index}:${selected || ''}:${paused}:${speed}`;
@@ -219,6 +249,7 @@
         allowBlend = true;
       }
     }
+    const tv = view();
     if (
       !forceSnap &&
       !stateChanged &&
@@ -226,15 +257,10 @@
       cachedPacketA
     ) {
       if (allowBlend) {
-        if (typeof window.TacticalView.setBlend === 'function') {
-          window.TacticalView.setBlend(fraction, allowBlend);
+        if (typeof tv.setBlend === 'function') {
+          tv.setBlend(fraction, allowBlend);
         } else {
-          window.TacticalView.presentClip(
-            cachedPacketA,
-            cachedPacketB,
-            fraction,
-            allowBlend,
-          );
+          tv.presentClip(cachedPacketA, cachedPacketB, fraction, allowBlend);
         }
       }
     } else if (stateChanged || allowBlend || forceSnap) {
@@ -246,17 +272,13 @@
       cachedNextFrame = nextFrame;
       cachedPacketA = makePacket(frame, cachedState);
       cachedPacketB = nextFrame ? makePacket(nextFrame, cachedState) : null;
-      window.TacticalView.presentClip(
-        cachedPacketA,
-        cachedPacketB,
-        fraction,
-        allowBlend,
-      );
+      tv.presentClip(cachedPacketA, cachedPacketB, fraction, allowBlend);
     }
     $('clip-position').value = String(elapsed);
     $('clip-timing').textContent =
       `${elapsed.toFixed(1)} / ${data.duration.toFixed(1)}s`;
   }
+
   function findFrameIndex(seconds) {
     const targetLoop = frames[0].game_loop + seconds * 22.4;
     let lo = 0;
@@ -271,14 +293,15 @@
     }
     return Math.max(0, Math.min(frames.length - 1, lo - 1));
   }
-  window.ClipPlayer = {
+
+  return {
     async start() {
       this.stop();
       stopped = false;
       $('step').title = 'Advance to the next saved capture';
       $('clip-tools').hidden = true;
       $('clip-playback').hidden = false;
-      const response = await fetch(`/clips/${match[1]}/data`, {
+      const response = await fetchFn(`/clips/${clipId}/data`, {
         cache: 'no-store',
         signal: AbortSignal.timeout(30000),
       });
@@ -301,7 +324,7 @@
               participants: rep.participants || [],
             }
           : null;
-        frames = window.TimelineDecoder.decodeChunk(data.chunk).frames;
+        frames = decodeChunk(data.chunk).frames;
       } else if (data.version === 1 && data.frames?.length) {
         isV2 = false;
         frames = data.frames;
@@ -326,7 +349,8 @@
         index = findFrameIndex(elapsed);
         present(true);
       };
-      await window.TacticalView.startClip(data.terrain, data.camera);
+      const tv = view();
+      await tv.startClip(data.terrain, data.camera);
       if (stopped) {
         return;
       }
@@ -361,24 +385,24 @@
         }
         previousTime = now;
       }
-      if (typeof window.TacticalView?.setFrameCallback === 'function') {
-        window.TacticalView.setFrameCallback(tick);
+      if (typeof tv?.setFrameCallback === 'function') {
+        tv.setFrameCallback(tick);
       } else {
         const loop = (now) => {
           if (stopped) {
             return;
           }
           tick(now);
-          rafId = requestAnimationFrame(loop);
+          rafId = raf(loop);
         };
-        rafId = requestAnimationFrame(loop);
+        rafId = raf(loop);
       }
     },
     stop() {
       stopped = true;
-      window.TacticalView?.setFrameCallback?.(null);
+      view()?.setFrameCallback?.(null);
       if (rafId !== null) {
-        cancelAnimationFrame(rafId);
+        cancelRaf(rafId);
         rafId = null;
       }
       previousTime = undefined;
@@ -426,64 +450,20 @@
     roster(query) {
       const frame = frames[index];
       if (isV2) {
-        return window.TimelineDecoder.filterRoster(
+        return filterRoster(
           frame,
           data.timeline_id || 'clip',
           query,
           typeNames,
         );
       }
-      if (window.TimelineDecoder?.filterRoster) {
-        const adapted = {
-          ...frame,
-          details_available: frame.state.inspection.status !== 'unavailable',
-          details_error: frame.state.inspection.error,
-          omitted_details: frame.state.inspection.omitted_units,
-        };
-        return window.TimelineDecoder.filterRoster(
-          adapted,
-          frame.session_id,
-          query,
-        );
-      }
-      const normalize = (s) => s.toLowerCase().replace(/[\s_-]+/g, '');
-      const rawSearch = normalize(query.get('search') || '');
-      const exactTag = /^#[0-9]+$/.test(rawSearch) ? rawSearch.slice(1) : null;
-      const units = frame.details.filter(
-        (u) =>
-          (!query.get('player') ||
-            String(u.player_id) === query.get('player')) &&
-          (!query.get('type') || String(u.type_id) === query.get('type')) &&
-          (exactTag !== null
-            ? u.tag === exactTag
-            : !rawSearch ||
-              normalize(u.name).includes(rawSearch) ||
-              u.tag.includes(rawSearch)),
-      );
-      units.sort(
-        (a, b) =>
-          a.player_id - b.player_id ||
-          a.name.localeCompare(b.name) ||
-          a.tag.localeCompare(b.tag),
-      );
-      const pages = Math.max(1, Math.ceil(units.length / 40));
-      const page = Math.max(
-        0,
-        Math.min(Number(query.get('page') || 0), pages - 1),
-      );
-      return {
-        available: frame.state.inspection.status !== 'unavailable',
-        error: frame.state.inspection.error,
-        omitted_units: frame.state.inspection.omitted_units,
-        items: units.slice(page * 40, (page + 1) * 40),
-        page,
-        pages,
-        page_size: 40,
-        total: units.length,
-        session_id: frame.session_id,
-        frame_id: frame.frame_id,
-        game_loop: frame.game_loop,
+      const adapted = {
+        ...frame,
+        details_available: frame.state.inspection.status !== 'unavailable',
+        details_error: frame.state.inspection.error,
+        omitted_details: frame.state.inspection.omitted_units,
       };
+      return filterRoster(adapted, frame.session_id, query);
     },
   };
-})();
+}

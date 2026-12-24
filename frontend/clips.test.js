@@ -1,16 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import vm from 'node:vm';
+import {
+  createClipHistoryStore,
+  createClipPlayer,
+  initClipHistory,
+} from './ui/clips.js';
 
-const source = readFileSync(
-  new URL('../src/sc2_remote_viewer/static/clips.js', import.meta.url),
-  'utf8',
-);
-const timelineSource = readFileSync(
-  new URL('../src/sc2_remote_viewer/static/timeline.js', import.meta.url),
-  'utf8',
-);
 function player() {
   const elements = new Map();
   const packets = [];
@@ -50,30 +45,19 @@ function player() {
             },
           ],
   }));
-  const context = vm.createContext({
-    window: {
-      addEventListener() {},
-      TacticalView: {
-        async startClip() {},
-        presentClip(
-          packet,
-          nextPacket = null,
-          fraction = 1,
-          allowBlend = false,
-        ) {
-          packets.push(packet);
-          calls.push({ packet, nextPacket, fraction, allowBlend });
-        },
+  const doc = {
+    getElementById: (id) => (id === 'your-clips' ? null : element(id)),
+    querySelector: element,
+  };
+  const api = createClipPlayer({
+    clipId: 'abcdefghijklmnopqrstuvwx',
+    document: doc,
+    tacticalView: {
+      async startClip() {},
+      presentClip(packet, nextPacket = null, fraction = 1, allowBlend = false) {
+        packets.push(packet);
+        calls.push({ packet, nextPacket, fraction, allowBlend });
       },
-    },
-    document: {
-      getElementById: (id) => (id === 'your-clips' ? null : element(id)),
-      querySelector: element,
-    },
-    location: { pathname: '/clips/abcdefghijklmnopqrstuvwx', assign() {} },
-    localStorage: {
-      getItem: (key) => storage.get(key),
-      setItem: (key, value) => storage.set(key, value),
     },
     fetch: async (url) => {
       requests.push(url);
@@ -87,14 +71,19 @@ function player() {
         }),
       };
     },
-    requestAnimationFrame: (fn) => ticks.push(fn),
-    URLSearchParams,
-    AbortSignal,
+    requestAnimationFrame: (fn) => {
+      ticks.push(fn);
+      return ticks.length;
+    },
+    cancelAnimationFrame() {},
   });
-  vm.runInContext(source, context);
+  const created = createClipHistoryStore({
+    getItem: (key) => storage.get(key),
+    setItem: (key, value) => storage.set(key, value),
+  });
   return {
-    api: context.window.ClipPlayer,
-    created: context.window.CreatedClips,
+    api,
+    created,
     element,
     packets,
     calls,
@@ -242,46 +231,40 @@ test('v2 compact clip decodes chunks, evaluates panels, and inspects exact tags'
       ],
     },
   };
-  const context = vm.createContext({
-    window: {
-      addEventListener() {},
-      TacticalView: {
-        async startClip() {},
-        presentClip(packet) {
-          packets.push(packet);
-        },
-      },
-    },
+  const api = createClipPlayer({
+    clipId: 'abcdefghijklmnopqrstuvwx',
     document: {
       getElementById: (id) => (id === 'your-clips' ? null : element(id)),
       querySelector: element,
     },
-    location: { pathname: '/clips/abcdefghijklmnopqrstuvwx', assign() {} },
-    localStorage: { getItem: () => '[]', setItem() {} },
+    tacticalView: {
+      async startClip() {},
+      presentClip(packet) {
+        packets.push(packet);
+      },
+    },
     fetch: async () => ({ ok: true, json: async () => v2Clip }),
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
-    URLSearchParams,
-    AbortSignal,
   });
-  vm.runInContext(timelineSource, context);
-  vm.runInContext(source, context);
-  await context.window.ClipPlayer.start();
-  context.window.ClipPlayer.command('select', { tag: '9007199254740993' });
+  await api.start();
+  api.command('select', { tag: '9007199254740993' });
   const first = packets.at(-1);
   assert.equal(first.state.inspection.unit.name, 'Marine');
-  assert.deepEqual(
-    { ...first.state.inspection.unit.position },
-    { x: 10, y: 20, z: 8 },
-  );
+  assert.deepEqual(first.state.inspection.unit.position, {
+    x: 10,
+    y: 20,
+    z: 8,
+  });
   assert.equal(first.state.panels.players[0].stats.minerals, 50);
-  context.window.ClipPlayer.command('step', {});
+  api.command('step', {});
   const second = packets.at(-1);
-  assert.deepEqual(
-    { ...second.state.inspection.unit.position },
-    { x: 12, y: 20, z: 8 },
-  );
-  const roster = context.window.ClipPlayer.roster(
+  assert.deepEqual(second.state.inspection.unit.position, {
+    x: 12,
+    y: 20,
+    z: 8,
+  });
+  const roster = api.roster(
     new URLSearchParams({ search: '#9007199254740993' }),
   );
   assert.equal(roster.total, 1);
@@ -333,20 +316,15 @@ test('lobby history paginates only browser-owned links and marks removed clips',
     duration: 10,
     created_at: 1,
   }));
-  vm.runInContext(
-    source,
-    vm.createContext({
-      window: { addEventListener() {} },
-      location: { pathname: '/' },
-      document: { getElementById: element, createElement: make },
-      localStorage: { getItem: () => JSON.stringify(clips) },
-      AbortSignal,
-      fetch: async (url) => {
-        requests.push(url);
-        return { status: 404 };
-      },
-    }),
-  );
+  initClipHistory({
+    window: { addEventListener() {} },
+    document: { getElementById: element, createElement: make },
+    localStorage: { getItem: () => JSON.stringify(clips) },
+    fetch: async (url) => {
+      requests.push(url);
+      return { status: 404 };
+    },
+  });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(element('created-clips').children.length, 10);
   assert.equal(element('clips-prev').disabled, true);

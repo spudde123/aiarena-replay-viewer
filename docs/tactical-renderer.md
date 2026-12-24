@@ -8,9 +8,11 @@ other missing gameplay facts are not reconstructed. Wire formats are in the
 
 ## Build and assets
 
-`frontend/tactical.js` and its helper modules are bundled with pinned Three.js into
-`static/tactical.bundle.js`; the plain app/panel/inspector/lobby scripts stay
-separate. All assets are local, and runtime users need neither Node nor Blender.
+`frontend/` holds all browser ES modules (Three.js renderer and UI controllers under
+`frontend/ui/`). `npm run build` bundles them with pinned Three.js into three local
+entries under `src/sc2_remote_viewer/static/`: `tactical.bundle.js` (viewer + clips),
+`lobby.js`, and `embed.js`. All assets are local, and runtime users need neither Node
+nor Blender.
 
 `GLTFLoader` loads `static/stylized-units.glb`; `stylized-units.json` maps type
 names, aliases, footprints and nodes. Each model's materials merge into one

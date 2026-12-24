@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
+import { initLobby } from './ui/lobby.js';
 
-const source = readFileSync(
-  new URL('../src/sc2_remote_viewer/static/lobby.js', import.meta.url),
-  'utf8',
-);
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 function lobby(state) {
@@ -41,15 +36,13 @@ function lobby(state) {
   let postResult = null;
   let scanResult = null;
   let statusResult = null;
-  vm.runInNewContext(source, {
+  initLobby({
     document: { getElementById: get, createElement: node },
     location: {
       search: '',
       replace: (path) => navigations.push({ kind: 'replace', path }),
       assign: (path) => navigations.push({ kind: 'assign', path }),
     },
-    URLSearchParams,
-    AbortSignal,
     setInterval: (handler) => {
       interval = handler;
     },

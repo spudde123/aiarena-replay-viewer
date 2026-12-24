@@ -23,13 +23,8 @@ STATIC = Path(__file__).parent / "static"
 BROWSER_ASSETS = frozenset(
     {
         "style.css",
-        "app.js",
-        "timeline.js",
-        "panels.js",
-        "inspector.js",
         "tactical.bundle.js",
         "lobby.js",
-        "clips.js",
         "embed.js",
     }
 )

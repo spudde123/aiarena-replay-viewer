@@ -1,36 +1,33 @@
 /* Render replay text as DOM text, never as trusted HTML from a replay archive. */
-(() => {
-  const $ = (selector) => document.querySelector(selector);
+
+import { createEl, fmt, pretty, setText, time } from './format.js';
+
+export function initPanels({
+  document: doc = globalThis.document,
+  window: win = globalThis.window,
+  tacticalView = null,
+} = {}) {
+  const $ = (selector) => doc.querySelector(selector);
+  const el = createEl(doc);
   const cache = new Map();
   const refCache = new Map();
-  const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
-  const fmt = (value) =>
-    value === null || value === undefined ? '—' : number.format(value);
-  const time = (loop) => {
-    const seconds = Math.floor(((loop || 0) * 5) / 112);
-    return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  };
-  function el(tag, className, value) {
-    const element = document.createElement(tag);
-    if (className) {
-      element.className = className;
-    }
-    if (value !== undefined) {
-      element.textContent = value;
-    }
-    return element;
-  }
+  const view = () => tacticalView || win.TacticalView;
+  const isNode = (value) =>
+    value && typeof value === 'object' && 'parentNode' in value;
+
   function accent(element, player) {
     if (/^#[0-9a-f]{6}$/i.test(player.color)) {
       element.style.setProperty('--player-color', player.color);
     }
     return element;
   }
+
   function identity(player) {
     const cell = accent(el('span', 'player-cell'), player);
     cell.append(el('i', 'player-dot'), el('span', '', player.name));
     return cell;
   }
+
   function pair(value) {
     const span = el('span', 'resource-pair');
     span.append(
@@ -40,9 +37,11 @@
     );
     return span;
   }
+
   function empty(container, message) {
     container.replaceChildren(el('p', 'empty-state', message));
   }
+
   function changed(key, value, render) {
     const signature = JSON.stringify(value);
     if (cache.has(key) && cache.get(key) === signature) {
@@ -51,6 +50,7 @@
     cache.set(key, signature);
     render();
   }
+
   function changedActivity(key, headerKey, listRef, render) {
     const prev = refCache.get(key);
     if (prev && prev.headerKey === headerKey && prev.listRef === listRef) {
@@ -65,9 +65,10 @@
     refCache.set(key, { headerKey, listRef, sig });
     render();
   }
+
   function table(headers, rows) {
     const wrapper = el('div', 'table-scroll');
-    const table = el('table');
+    const tbl = el('table');
     const head = el('thead');
     const hr = el('tr');
     headers.forEach((header) => {
@@ -76,7 +77,7 @@
       hr.append(th);
     });
     head.append(hr);
-    table.append(head);
+    tbl.append(head);
     const body = el('tbody');
     rows.forEach((cells) => {
       const row = el('tr');
@@ -85,7 +86,7 @@
         if (index === 0) {
           cell.scope = 'row';
         }
-        if (value instanceof Node) {
+        if (isNode(value)) {
           cell.append(value);
         } else {
           cell.textContent = value;
@@ -94,10 +95,11 @@
       });
       body.append(row);
     });
-    table.append(body);
-    wrapper.append(table);
+    tbl.append(body);
+    wrapper.append(tbl);
     return wrapper;
   }
+
   let playersView = null;
   function players(values) {
     const container = $('#players');
@@ -148,15 +150,15 @@
       playersView = { key, cards };
     }
     values.forEach((player, index) => {
-      const view = playersView.cards[index];
+      const cardView = playersView.cards[index];
       const sample = player.stats;
       // Tracker stats lag the picture by up to ~7s; say so without shouting.
-      text(view.sampleNode, sample ? '' : 'No data yet');
+      setText(cardView.sampleNode, sample ? '' : 'No data yet');
       const age = sample
         ? `Replay stats from ${time(sample.sample_loop)}, updated about every 7 seconds`
         : '';
-      if (view.card.title !== age) {
-        view.card.title = age;
+      if (cardView.card.title !== age) {
+        cardView.card.title = age;
       }
       const next = [
         fmt(sample?.minerals),
@@ -165,10 +167,11 @@
         `${fmt(sample?.supply_used)} / ${fmt(sample?.supply_cap)}`,
       ];
       next.forEach((value, statIndex) => {
-        text(view.stats[statIndex], value);
+        setText(cardView.stats[statIndex], value);
       });
     });
   }
+
   function economy(data) {
     const container = $('#economy-content');
     if (!data?.players?.length) {
@@ -211,6 +214,7 @@
       ),
     );
   }
+
   function losses(data) {
     const container = $('#losses-content');
     if (!data?.players?.length) {
@@ -283,6 +287,7 @@
       ),
     );
   }
+
   function chat(data) {
     const container = $('#chat-content');
     $('#chat-count').textContent = String(data?.chat?.length || 0);
@@ -331,10 +336,7 @@
       );
     }
   }
-  const productName = (name) =>
-    name
-      .replace(/([a-z])([A-Z])/g, '$1 $2')
-      .replace(/([a-zA-Z])([0-9])/g, '$1 $2');
+
   function activityWarnings(activity) {
     const notes = [];
     if (activity.omitted_production) {
@@ -356,12 +358,10 @@
       ? el('p', 'activity-warning', notes.join(' '))
       : el('span');
   }
+
   const productionViews = new WeakMap();
-  function text(node, value) {
-    if (node.textContent !== value) {
-      node.textContent = value;
-    }
-  }
+  const inventoryViews = new WeakMap();
+
   function productionRow() {
     const item = el('li', 'production-job');
     const title = el('div', 'job-title');
@@ -374,9 +374,10 @@
     item.append(title);
     return { item, name, kind, count, bars: [], unknown: null, more: null };
   }
+
   function updateProductionRow(row, job) {
-    text(row.name, productName(job.name));
-    text(
+    setText(row.name, pretty(job.name));
+    setText(
       row.kind,
       job.kind === 'research'
         ? 'Research'
@@ -384,7 +385,7 @@
           ? 'Structure'
           : 'Unit',
     );
-    text(row.count, `×${job.count}`);
+    setText(row.count, `×${job.count}`);
     while (row.bars.length > job.progress.length) {
       row.bars.pop().item.remove();
     }
@@ -408,14 +409,14 @@
         'aria-label',
         `${job.name}: ${percent || 'less than 1'} percent`,
       );
-      text(bar.percent, percent ? `${percent}%` : '<1%');
+      setText(bar.percent, percent ? `${percent}%` : '<1%');
     });
     if (job.unknown_progress) {
       if (!row.unknown) {
         row.unknown = el('p', 'unknown-progress');
         row.item.insertBefore(row.unknown, row.more);
       }
-      text(
+      setText(
         row.unknown,
         `${job.unknown_progress} job${job.unknown_progress === 1 ? '' : 's'} · progress not reported`,
       );
@@ -428,12 +429,13 @@
         row.more = el('p', 'subtle');
         row.item.append(row.more);
       }
-      text(row.more, `+${job.more} more active jobs`);
+      setText(row.more, `+${job.more} more active jobs`);
     } else if (row.more) {
       row.more.remove();
       row.more = null;
     }
   }
+
   function production(data, sessionId, container = $('#production-content')) {
     const activity = data?.activity;
     let productionView = productionViews.get(container);
@@ -486,46 +488,49 @@
     // Keep the scroller, touch targets and progress bars attached during live updates.
     // Restoring scrollTop/focus on replacement lists interrupts touch momentum.
     data.players.forEach((player) => {
-      const view = productionView.owners.get(player.id);
+      const ownerView = productionView.owners.get(player.id);
       const jobs = activity.production.filter(
         (group) => group.player_id === player.id,
       );
-      text(
-        view.count,
+      setText(
+        ownerView.count,
         `${jobs.reduce((n, group) => n + group.count, 0)} resolved jobs`,
       );
       const keys = new Set(
         jobs.map((job) => JSON.stringify([job.kind, job.id])),
       );
-      for (const [key, row] of view.rows) {
-        if (!keys.has(key)) {
+      for (const [k, row] of ownerView.rows) {
+        if (!keys.has(k)) {
           row.item.remove();
-          view.rows.delete(key);
+          ownerView.rows.delete(k);
         }
       }
-      if (jobs.length && view.empty) {
-        view.empty.remove();
-        view.empty = null;
+      if (jobs.length && ownerView.empty) {
+        ownerView.empty.remove();
+        ownerView.empty = null;
       }
       jobs.forEach((job, index) => {
-        const key = JSON.stringify([job.kind, job.id]);
-        let row = view.rows.get(key);
+        const k = JSON.stringify([job.kind, job.id]);
+        let row = ownerView.rows.get(k);
         if (!row) {
           row = productionRow();
-          view.rows.set(key, row);
+          ownerView.rows.set(k, row);
         }
         updateProductionRow(row, job);
-        if (view.list.children[index] !== row.item) {
-          view.list.insertBefore(row.item, view.list.children[index] || null);
+        if (ownerView.list.children[index] !== row.item) {
+          ownerView.list.insertBefore(
+            row.item,
+            ownerView.list.children[index] || null,
+          );
         }
       });
-      if (!jobs.length && !view.empty) {
-        view.empty = el(
+      if (!jobs.length && !ownerView.empty) {
+        ownerView.empty = el(
           'li',
           'empty-state',
           'No resolved active production reported.',
         );
-        view.list.append(view.empty);
+        ownerView.list.append(ownerView.empty);
       }
     });
     const warningKey = JSON.stringify([
@@ -538,120 +543,249 @@
       productionView.warningKey = warningKey;
     }
   }
-  let latestActivityData = null;
-  function inventory(data) {
-    const container = $('#inventory-content');
+
+  /* Unified incremental inventory renderer for both the main Analysis tab (interactive)
+     and the theater/fullscreen Insights dock (compact, read-only). */
+  function renderInventory(data, sessionId, container, { interactive }) {
     const activity = data?.activity;
-    const focused = document.activeElement?.closest('.inspect-type');
-    const focusKey =
-      focused && container.contains(focused)
-        ? `${focused.dataset.player}:${focused.dataset.type}`
-        : null;
-    if (!activity?.available) {
+    if (!activity?.available || !data.players.length) {
+      inventoryViews.delete(container);
       empty(
         container,
-        activity?.error ||
-          'Inventory requires an SC2 replay with game-data and raw observations.',
+        !activity?.available
+          ? activity?.error ||
+              (interactive
+                ? 'Inventory requires an SC2 replay with game-data and raw observations.'
+                : 'Observed inventory is unavailable.')
+          : 'No participant metadata available for inventory.',
       );
       return;
     }
-    if (!data.players.length) {
-      empty(container, 'No participant metadata available for inventory.');
-      return;
-    }
-    const filter = $('#inventory-filter').value;
+    const filter = interactive ? $('#inventory-filter').value : 'all';
     const matches = (group) =>
       filter === 'all' ||
       (filter === 'units' && group.is_structure === false) ||
       (filter === 'structures' && group.is_structure === true) ||
       (filter === 'unknown' && group.is_structure === null);
-    const grid = el('div', 'activity-grid');
+    let invView = inventoryViews.get(container);
+    const key = JSON.stringify([
+      sessionId,
+      data.players.map((p) => [p.id, p.name, p.color]),
+    ]);
+    if (invView?.key !== key) {
+      const grid = el('div', 'activity-grid');
+      const owners = new Map();
+      const warnings = el('div');
+      const headers = interactive
+        ? ['TYPE', 'CLASS', 'READY', 'PENDING JOBS']
+        : ['Type', 'Ready', 'Pending'];
+      data.players.forEach((player) => {
+        const card = el('section', 'activity-player');
+        const heading = el('div', 'activity-heading');
+        const owner = el('h3');
+        owner.append(identity(player));
+        heading.append(owner);
+        const tbl = el('table', interactive ? '' : 'dock-inventory-table');
+        const head = el('thead');
+        const labels = el('tr');
+        const body = el('tbody');
+        headers.forEach((label) => {
+          const cell = el('th', '', label);
+          cell.scope = 'col';
+          labels.append(cell);
+        });
+        head.append(labels);
+        tbl.append(head, body);
+        if (interactive) {
+          const scroll = el('div', 'table-scroll');
+          scroll.append(tbl);
+          card.append(heading, scroll);
+        } else {
+          card.append(heading, tbl);
+        }
+        grid.append(card);
+        owners.set(player.id, { body, rows: new Map(), empty: null });
+      });
+      const children = [grid, warnings];
+      if (interactive) {
+        children.push(
+          el(
+            'p',
+            'sample-note',
+            'Counts currently visible completed units/structures and active jobs (excludes fog-of-war and research).',
+          ),
+        );
+      }
+      container.replaceChildren(...children);
+      invView = { key, owners, warnings, warningKey: null };
+      inventoryViews.set(container, invView);
+    }
     data.players.forEach((player) => {
+      const ownerView = invView.owners.get(player.id);
       const groups = activity.inventory.filter(
         (group) => group.player_id === player.id && matches(group),
       );
-      const card = el('section', 'activity-player');
-      const heading = el('div', 'activity-heading');
-      const owner = el('h3');
-      owner.append(identity(player));
-      heading.append(owner);
-      card.append(heading);
-      if (groups.length) {
-        card.append(
-          table(
-            ['TYPE', 'CLASS', 'READY', 'PENDING JOBS'],
-            groups.map((group) => {
-              const inspect = el(
-                'button',
-                'inspect-type',
-                productName(group.name),
-              );
-              inspect.dataset.player = String(player.id);
-              inspect.dataset.type = String(group.id);
-              inspect.setAttribute(
-                'aria-label',
-                `Browse ${player.name} ${group.name} units`,
-              );
-              inspect.onclick = () =>
-                document.dispatchEvent(
-                  new CustomEvent('inspect-type', {
-                    detail: {
-                      player_id: player.id,
-                      type_id: group.id,
-                      name: group.name,
-                    },
-                  }),
-                );
-              return [
-                inspect,
-                el(
-                  'span',
-                  'type-label',
-                  group.is_structure === null
-                    ? 'Unknown'
-                    : group.is_structure
-                      ? 'Structure'
-                      : 'Unit',
-                ),
-                el('b', 'ready-count', fmt(group.ready)),
-                el(
-                  'span',
-                  group.pending ? 'pending-count' : 'muted',
-                  fmt(group.pending),
-                ),
-              ];
-            }),
-          ),
-        );
-      } else {
-        card.append(
-          el('p', 'empty-state', 'No observed types in this category.'),
-        );
+      const keys = new Set(groups.map((group) => group.id));
+      for (const [k, row] of ownerView.rows) {
+        if (!keys.has(k)) {
+          row.item.remove();
+          ownerView.rows.delete(k);
+        }
       }
-      grid.append(card);
+      if (groups.length && ownerView.empty) {
+        ownerView.empty.remove();
+        ownerView.empty = null;
+      }
+      groups.forEach((group, index) => {
+        let row = ownerView.rows.get(group.id);
+        if (!row) {
+          const item = el('tr');
+          const nameCell = el('th');
+          nameCell.scope = 'row';
+          if (interactive) {
+            const button = el('button', 'inspect-type');
+            button.dataset.player = String(player.id);
+            button.dataset.type = String(group.id);
+            button.onclick = () =>
+              doc.dispatchEvent(
+                new CustomEvent('inspect-type', {
+                  detail: {
+                    player_id: player.id,
+                    type_id: group.id,
+                    name: button.dataset.name,
+                  },
+                }),
+              );
+            nameCell.append(button);
+            const clsCell = el('td');
+            const clsSpan = el('span', 'type-label');
+            clsCell.append(clsSpan);
+            const readyCell = el('td');
+            const readyNode = el('b', 'ready-count');
+            readyCell.append(readyNode);
+            const pendingCell = el('td');
+            const pendingNode = el('span');
+            pendingCell.append(pendingNode);
+            item.append(nameCell, clsCell, readyCell, pendingCell);
+            row = {
+              item,
+              button,
+              cls: clsSpan,
+              ready: readyNode,
+              pending: pendingNode,
+            };
+          } else {
+            const ready = el('td', 'ready-count');
+            const pending = el('td');
+            item.append(nameCell, ready, pending);
+            row = { item, name: nameCell, ready, pending };
+          }
+          ownerView.rows.set(group.id, row);
+        }
+        const label = pretty(group.name);
+        if (interactive) {
+          row.button.dataset.name = group.name;
+          setText(row.button, label);
+          row.button.setAttribute(
+            'aria-label',
+            `Browse ${player.name} ${group.name} units`,
+          );
+          setText(
+            row.cls,
+            group.is_structure === null
+              ? 'Unknown'
+              : group.is_structure
+                ? 'Structure'
+                : 'Unit',
+          );
+        } else {
+          setText(row.name, label);
+          row.name.title = `${group.is_structure === null ? 'Unknown class' : group.is_structure ? 'Structure' : 'Unit'} · Type ${group.id}`;
+        }
+        setText(row.ready, fmt(group.ready));
+        setText(row.pending, fmt(group.pending));
+        row.pending.className = group.pending ? 'pending-count' : 'muted';
+        if (ownerView.body.children[index] !== row.item) {
+          ownerView.body.insertBefore(
+            row.item,
+            ownerView.body.children[index] || null,
+          );
+        }
+      });
+      if (!groups.length && !ownerView.empty) {
+        ownerView.empty = el('tr');
+        const cell = el(
+          'td',
+          'empty-state',
+          interactive
+            ? 'No observed types in this category.'
+            : 'No observed types.',
+        );
+        cell.colSpan = interactive ? 4 : 3;
+        ownerView.empty.append(cell);
+        ownerView.body.append(ownerView.empty);
+      }
     });
-    container.replaceChildren(
-      grid,
-      activityWarnings(activity),
-      el(
-        'p',
-        'sample-note',
-        'Counts currently visible completed units/structures and active jobs (excludes fog-of-war and research).',
-      ),
-    );
-    if (focusKey) {
-      const button = [...container.querySelectorAll('.inspect-type')].find(
-        (item) => `${item.dataset.player}:${item.dataset.type}` === focusKey,
-      );
-      (button || $('#inventory-filter')).focus({ preventScroll: true });
+    const warningKey = JSON.stringify([
+      activity.omitted_production,
+      activity.omitted_inventory,
+      activity.unresolved_orders,
+    ]);
+    if (invView.warningKey !== warningKey) {
+      invView.warnings.replaceChildren(activityWarnings(activity));
+      invView.warningKey = warningKey;
     }
   }
-  $('#inventory-filter').onchange = () => inventory(latestActivityData);
+
+  let latestActivityData = null;
+  let latestSessionId = null;
+  $('#inventory-filter').onchange = () =>
+    renderInventory(
+      latestActivityData,
+      latestSessionId,
+      $('#inventory-content'),
+      { interactive: true },
+    );
+
   let replayHeaderKey = '';
+  let latestDockState = null;
+  let dockVisible = false;
+  let dockMode = 'production';
+  let dockCollapsed = false;
+  const wide = win.matchMedia('(min-width: 1200px)');
+
+  function renderDock() {
+    if (!dockVisible || dockCollapsed || !latestDockState) {
+      return;
+    }
+    const { panels, session_id: sessionId } = latestDockState;
+    const activity = panels?.activity;
+    const key = JSON.stringify([
+      sessionId,
+      panels?.players.map((p) => [p.id, p.name, p.color]),
+      activity?.available,
+      activity?.error,
+      activity?.omitted_production,
+      activity?.omitted_inventory,
+      activity?.unresolved_orders,
+    ]);
+    if (dockMode === 'production') {
+      changedActivity('dock-production', key, activity?.production, () =>
+        production(panels, sessionId, $('#dock-production')),
+      );
+    } else {
+      changedActivity('dock-inventory', key, activity?.inventory, () =>
+        renderInventory(panels, sessionId, $('#dock-inventory'), {
+          interactive: false,
+        }),
+      );
+    }
+  }
+
   function render(state) {
     const replay = state.replay;
     const panels = state.panels;
-    const sourceLabel = window.ClipPlayer
+    const sourceLabel = state.clip_mode
       ? 'Saved clip'
       : state.source === 'demo'
         ? 'Demo mode'
@@ -672,9 +806,9 @@
           : '—';
         $('#build-label').textContent = String(replay.build || '—');
         $('#replay-file').textContent = replay.filename;
-        document.title = `${replay.map_name || 'SC2 Replay'} · Remote viewer`;
+        doc.title = `${replay.map_name || 'SC2 Replay'} · Remote viewer`;
       } else {
-        document.title = 'SC2 Replay';
+        doc.title = 'SC2 Replay';
         $('#map-title').textContent = 'SC2 replay';
         $('#replay-description').textContent = 'Replay details unavailable.';
         $('#duration').textContent = '—';
@@ -684,7 +818,7 @@
       }
       $('#source-label').textContent = sourceLabel;
     }
-    text(
+    setText(
       $('#panel-timing'),
       panels
         ? `Latest capture · loop ${panels.game_loop.toLocaleString('en')}`
@@ -712,10 +846,11 @@
       () => chat(panels),
     );
     latestActivityData = panels;
+    latestSessionId = state.session_id;
     const activity = panels?.activity;
     const knownJobs =
       activity?.production.reduce((n, group) => n + group.count, 0) || 0;
-    text(
+    setText(
       $('#production-count'),
       activity?.available
         ? `${knownJobs}${activity.omitted_production || activity.unresolved_orders ? '+' : ''}`
@@ -737,147 +872,25 @@
       'inventory',
       `${activityKey}|${$('#inventory-filter').value}`,
       activity?.inventory,
-      () => inventory(panels),
+      () =>
+        renderInventory(panels, state.session_id, $('#inventory-content'), {
+          interactive: true,
+        }),
     );
     latestDockState = state;
     renderDock();
   }
-  let latestDockState = null;
-  let dockVisible = false;
-  let dockMode = 'production';
-  let dockCollapsed = false;
-  let dockInventoryView = null;
-  const wide = window.matchMedia('(min-width: 1200px)');
 
-  function dockInventory(data, sessionId) {
-    const container = $('#dock-inventory');
-    const activity = data?.activity;
-    if (!activity?.available || !data.players.length) {
-      dockInventoryView = null;
-      empty(container, activity?.error || 'Observed inventory is unavailable.');
-      return;
-    }
-    const key = JSON.stringify([
-      sessionId,
-      data.players.map((p) => [p.id, p.name, p.color]),
-    ]);
-    if (dockInventoryView?.key !== key) {
-      const grid = el('div', 'activity-grid');
-      const owners = new Map();
-      const warnings = el('div');
-      data.players.forEach((player) => {
-        const card = el('section', 'activity-player');
-        const heading = el('div', 'activity-heading');
-        const owner = el('h3');
-        owner.append(identity(player));
-        heading.append(owner);
-        const table = el('table', 'dock-inventory-table');
-        const head = el('thead');
-        const labels = el('tr');
-        const body = el('tbody');
-        ['Type', 'Ready', 'Pending'].forEach((label) => {
-          const cell = el('th', '', label);
-          cell.scope = 'col';
-          labels.append(cell);
-        });
-        head.append(labels);
-        table.append(head, body);
-        card.append(heading, table);
-        grid.append(card);
-        owners.set(player.id, { body, rows: new Map(), empty: null });
-      });
-      container.replaceChildren(grid, warnings);
-      dockInventoryView = { key, owners, warnings, warningKey: null };
-    }
-    data.players.forEach((player) => {
-      const view = dockInventoryView.owners.get(player.id);
-      const groups = activity.inventory.filter(
-        (group) => group.player_id === player.id,
-      );
-      const keys = new Set(groups.map((group) => group.id));
-      for (const [key, row] of view.rows) {
-        if (!keys.has(key)) {
-          row.item.remove();
-          view.rows.delete(key);
-        }
-      }
-      if (groups.length && view.empty) {
-        view.empty.remove();
-        view.empty = null;
-      }
-      groups.forEach((group, index) => {
-        let row = view.rows.get(group.id);
-        if (!row) {
-          const item = el('tr');
-          const name = el('th');
-          const ready = el('td', 'ready-count');
-          const pending = el('td');
-          name.scope = 'row';
-          item.append(name, ready, pending);
-          row = { item, name, ready, pending };
-          view.rows.set(group.id, row);
-        }
-        text(row.name, productName(group.name));
-        row.name.title = `${group.is_structure === null ? 'Unknown class' : group.is_structure ? 'Structure' : 'Unit'} · Type ${group.id}`;
-        text(row.ready, fmt(group.ready));
-        text(row.pending, fmt(group.pending));
-        row.pending.className = group.pending ? 'pending-count' : 'muted';
-        if (view.body.children[index] !== row.item) {
-          view.body.insertBefore(row.item, view.body.children[index] || null);
-        }
-      });
-      if (!groups.length && !view.empty) {
-        view.empty = el('tr');
-        const cell = el('td', 'empty-state', 'No observed types.');
-        cell.colSpan = 3;
-        view.empty.append(cell);
-        view.body.append(view.empty);
-      }
-    });
-    const warningKey = JSON.stringify([
-      activity.omitted_production,
-      activity.omitted_inventory,
-      activity.unresolved_orders,
-    ]);
-    if (dockInventoryView.warningKey !== warningKey) {
-      dockInventoryView.warnings.replaceChildren(activityWarnings(activity));
-      dockInventoryView.warningKey = warningKey;
-    }
-  }
-  function renderDock() {
-    if (!dockVisible || dockCollapsed || !latestDockState) {
-      return;
-    }
-    const { panels, session_id: sessionId } = latestDockState;
-    const activity = panels?.activity;
-    const key = JSON.stringify([
-      sessionId,
-      panels?.players.map((p) => [p.id, p.name, p.color]),
-      activity?.available,
-      activity?.error,
-      activity?.omitted_production,
-      activity?.omitted_inventory,
-      activity?.unresolved_orders,
-    ]);
-    if (dockMode === 'production') {
-      changedActivity('dock-production', key, activity?.production, () =>
-        production(panels, sessionId, $('#dock-production')),
-      );
-    } else {
-      changedActivity('dock-inventory', key, activity?.inventory, () =>
-        dockInventory(panels, sessionId),
-      );
-    }
-  }
   function layout() {
     dockVisible =
       wide.matches &&
-      (document.body.classList.contains('theater') ||
-        document.fullscreenElement === $('#stage'));
+      (doc.body.classList.contains('theater') ||
+        doc.fullscreenElement === $('#stage'));
     $('#match-dock').hidden = !dockVisible;
     renderDock();
-    window.TacticalView?.invalidateLayout?.();
+    view()?.invalidateLayout?.();
   }
+
   for (const mode of ['production', 'inventory']) {
     $(`#dock-show-${mode}`).onclick = () => {
       if (dockMode === mode) {
@@ -899,6 +912,7 @@
       $('.match-dock-scroll').scrollTop = 0; // Explicit view switch only, never on capture updates.
     };
   }
+
   $('#dock-toggle').onclick = () => {
     dockCollapsed = !dockCollapsed;
     $('#match-dock').dataset.collapsed = String(dockCollapsed);
@@ -906,9 +920,10 @@
     $('#dock-toggle').setAttribute('aria-expanded', String(!dockCollapsed));
     $('#dock-toggle').textContent = dockCollapsed ? 'Show' : 'Hide';
     renderDock();
-    window.TacticalView?.invalidateLayout?.();
+    view()?.invalidateLayout?.();
   };
+
   wide.addEventListener('change', layout);
-  window.ReplayPanels = { render, time, layout };
   layout();
-})();
+  return { render, time, layout };
+}

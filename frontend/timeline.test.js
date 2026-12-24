@@ -1,30 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
-
-const source = readFileSync(
-  new URL('../src/sc2_remote_viewer/static/timeline.js', import.meta.url),
-  'utf8',
-);
-
-function loadDecoder() {
-  const context = vm.createContext({
-    window: {},
-    fetch: () => new Promise(() => {}),
-    AbortSignal,
-    URLSearchParams,
-    setTimeout,
-    clearTimeout,
-    requestAnimationFrame: () => 0,
-    cancelAnimationFrame() {},
-  });
-  vm.runInContext(source, context);
-  return context.window.TimelineDecoder;
-}
+import {
+  combatBounds,
+  decodeChunk,
+  evaluateReplay,
+  expandDetail,
+  filterRoster,
+  TimelinePlayer,
+} from './ui/timeline.js';
 
 test('decodeChunk expands keyframes and row/detail/creep/activity deltas accurately', () => {
-  const { decodeChunk } = loadDecoder();
   const creep1 = {
     width: 2,
     height: 2,
@@ -113,7 +98,6 @@ test('decodeChunk expands keyframes and row/detail/creep/activity deltas accurat
 });
 
 test('evaluateReplay computes economy, 15s recent deaths, and bounded chat at any loop', () => {
-  const { evaluateReplay } = loadDecoder();
   const replay = {
     tracker_available: true,
     deaths_available: true,
@@ -166,7 +150,6 @@ test('evaluateReplay computes economy, 15s recent deaths, and bounded chat at an
 });
 
 test('compact-v1 details expand with current unit position and filter roster cleanly', () => {
-  const { decodeChunk, expandDetail, filterRoster } = loadDecoder();
   const typeNames = new Map([
     [48, 'Marine'],
     [105, 'Zergling'],
@@ -256,15 +239,11 @@ test('compact-v1 details expand with current unit position and filter roster cle
 
 test('TimelinePlayer paused seeks snap to decoded captures and a newer seek wins', async () => {
   const presented = [];
-  const context = vm.createContext({
-    window: {
-      TacticalView: {
-        presentTimeline: (packet) => presented.push(packet.state),
-      },
+  const player = new TimelinePlayer({
+    tacticalView: {
+      presentTimeline: (packet) => presented.push(packet.state),
     },
   });
-  vm.runInContext(source, context);
-  const player = context.window.TimelinePlayer;
   player.timelineId = 'demo';
   player.manifest = {
     status: 'ready',
@@ -326,12 +305,10 @@ test('TimelinePlayer halts cleanly on 404 chunk or manifest without retrying in 
   };
   let chunk1Status = 503;
   let manifestStatus = 200;
-  const context = vm.createContext({
-    window: {
-      TacticalView: {
-        async startTimeline() {},
-        presentTimeline() {},
-      },
+  const player = new TimelinePlayer({
+    tacticalView: {
+      async startTimeline() {},
+      presentTimeline() {},
     },
     fetch: async (url) => {
       requests.push(url);
@@ -380,8 +357,6 @@ test('TimelinePlayer halts cleanly on 404 chunk or manifest without retrying in 
       }
       throw new Error(`Unexpected URL: ${url}`);
     },
-    AbortSignal,
-    URLSearchParams,
     setTimeout: (fn) => {
       timers.push(fn);
       return timers.length;
@@ -392,8 +367,6 @@ test('TimelinePlayer halts cleanly on 404 chunk or manifest without retrying in 
     requestAnimationFrame: () => 1,
     cancelAnimationFrame() {},
   });
-  vm.runInContext(source, context);
-  const player = context.window.TimelinePlayer;
   await player.start('a5200299_s8_p0', {
     onError: (msg) => errors.push(msg),
   });
@@ -454,14 +427,12 @@ const combatFrame = (loop, rows, vitals = {}) => ({
   ),
 });
 const combat = (frames, deaths = [], start = 0, end = 100, available = true) =>
-  structuredClone(
-    loadDecoder().combatBounds(
-      frames,
-      { deaths_available: available, deaths },
-      combatTypes,
-      start,
-      end,
-    ),
+  combatBounds(
+    frames,
+    { deaths_available: available, deaths },
+    combatTypes,
+    start,
+    end,
   );
 
 test('combatBounds boxes hurt units and matched deaths', () => {
@@ -546,9 +517,7 @@ test('combatBounds keeps to its window and to the busiest of two fights', () => 
 });
 
 test('TimelinePlayer.combatBounds loads its chunks without moving playback', async () => {
-  const context = vm.createContext({ window: {} });
-  vm.runInContext(source, context);
-  const player = context.window.TimelinePlayer;
+  const player = new TimelinePlayer();
   player.manifest = {
     chunks: [0, 16, 32].map((start_loop) => ({ start_loop })),
   };

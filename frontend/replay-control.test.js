@@ -78,20 +78,19 @@ function setup(options = {}) {
     },
     ...options,
   });
-  v.run(`
-    window.TacticalView.focusPoint = (x, y, zoom, span) => {
-      globalThis.__points.push({ x, y, zoom, span });
-      if (x < 0 || y < 0 || x > 200 || y > 200) {
-        return { ok: false, error: 'invalid_point' };
-      }
-      return { ok: true };
-    };
-    window.TacticalView.focus = (tag, opts) => {
-      globalThis.__units.push({ tag, opts });
-      return tag === '4294967297';
-    };
-  `);
-  // Expose arrays on vm context by attaching cleanly via helper functions.
+  const points = [];
+  const units = [];
+  v.tacticalView.focusPoint = (x, y, zoom, span) => {
+    points.push({ x, y, zoom, span });
+    if (x < 0 || y < 0 || x > 200 || y > 200) {
+      return { ok: false, error: 'invalid_point' };
+    }
+    return { ok: true };
+  };
+  v.tacticalView.focus = (tag, opts) => {
+    units.push({ tag, opts });
+    return tag === '4294967297';
+  };
   const send = (data = {}, event = {}) =>
     v.listeners.get('message')({
       origin,
@@ -114,6 +113,8 @@ function setup(options = {}) {
     steps,
     rosterQueries,
     manifest,
+    points,
+    units,
   };
 }
 
@@ -311,8 +312,7 @@ test('set_paused and step validate arguments, respect busy, and wait for present
 });
 
 test('get_roster, focus_point, and focus_unit validate inputs and return bounded results', async () => {
-  const { v, send, replies, rosterQueries } = setup();
-  v.run('globalThis.__points = []; globalThis.__units = [];');
+  const { v, send, replies, rosterQueries, points, units } = setup();
   v.present(capture(4, 24, true));
 
   await send({
@@ -372,7 +372,7 @@ test('get_roster, focus_point, and focus_unit validate inputs and return bounded
     id: 'pt-1',
   });
   assert.equal(replies.pop().reply.ok, true);
-  assert.deepEqual(structuredClone(v.run('globalThis.__points.at(-1)')), {
+  assert.deepEqual(points.at(-1), {
     x: 42.5,
     y: 88,
     zoom: 6,
@@ -408,7 +408,7 @@ test('get_roster, focus_point, and focus_unit validate inputs and return bounded
     id: 'unit-1',
   });
   assert.equal(replies.pop().reply.ok, true);
-  assert.deepEqual(structuredClone(v.run('globalThis.__units.at(-1)')), {
+  assert.deepEqual(units.at(-1), {
     tag: '4294967297',
     opts: { silent: true },
   });
@@ -416,8 +416,7 @@ test('get_roster, focus_point, and focus_unit validate inputs and return bounded
 });
 
 test('focus_point fits a span of map cells instead of a zoom', async () => {
-  const { v, send, replies } = setup();
-  v.run('globalThis.__points = [];');
+  const { v, send, replies, points } = setup();
   v.present(capture(4, 24, true));
   const at = { command: 'focus_point', timeline_id: timelineId, x: 10, y: 20 };
   for (const extra of [
@@ -429,10 +428,10 @@ test('focus_point fits a span of map cells instead of a zoom', async () => {
     await send({ ...at, ...extra });
     assert.equal(replies.pop().reply.error, 'invalid_arg');
   }
-  assert.equal(v.run('globalThis.__points.length'), 0);
+  assert.equal(points.length, 0);
   await send({ ...at, span: 15 });
   assert.equal(replies.pop().reply.ok, true);
-  assert.deepEqual(structuredClone(v.run('globalThis.__points.at(-1)')), {
+  assert.deepEqual(points.at(-1), {
     x: 10,
     y: 20,
     zoom: null,

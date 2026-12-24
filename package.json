@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild frontend/tactical.js --bundle --format=iife --target=es2022 --minify --legal-comments=none --outfile=src/sc2_remote_viewer/static/tactical.bundle.js && node -e \"require('fs').copyFileSync('node_modules/three/LICENSE','src/sc2_remote_viewer/static/three-LICENSE.txt')\"",
+    "build": "esbuild frontend/viewer-entry.js --bundle --format=iife --target=es2022 --minify --legal-comments=none --outfile=src/sc2_remote_viewer/static/tactical.bundle.js && esbuild frontend/lobby-entry.js --bundle --format=iife --target=es2022 --minify --legal-comments=none --outfile=src/sc2_remote_viewer/static/lobby.js && esbuild frontend/embed-entry.js --bundle --format=iife --target=es2022 --minify --legal-comments=none --outfile=src/sc2_remote_viewer/static/embed.js && node -e \"require('fs').copyFileSync('node_modules/three/LICENSE','src/sc2_remote_viewer/static/three-LICENSE.txt')\"",
     "check": "biome check",
     "format": "biome check --write",
     "test": "node --test frontend/*.test.js"

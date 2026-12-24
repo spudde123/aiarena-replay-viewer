@@ -1,12 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
-
-const script = readFileSync(
-  new URL('../src/sc2_remote_viewer/static/inspector.js', import.meta.url),
-  'utf8',
-);
+import { initInspector } from './ui/inspector.js';
 
 function inspector() {
   let document;
@@ -109,22 +103,15 @@ function inspector() {
     activeElement: null,
   };
   get('#panel-units').hidden = true;
-  const context = vm.createContext({
+  const api = initInspector({
     document,
-    window: {},
-    Intl,
-    URLSearchParams,
-    AbortController,
-    CustomEvent: class {},
-    setInterval() {},
     setTimeout() {},
     clearTimeout() {},
   });
-  vm.runInContext(script, context);
   return {
     get,
     document,
-    update: (value) => context.window.UnitInspector.update(value, true),
+    update: (value) => api.update(value, true),
   };
 }
 function state(frame = 1, tag = '9007199254740993', session = 'replay') {

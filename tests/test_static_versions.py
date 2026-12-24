@@ -80,9 +80,9 @@ def test_asset_versions_depend_on_content_and_do_not_rewrite_api_links(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(server, "STATIC", tmp_path)
-    asset = tmp_path / "app.js"
+    asset = tmp_path / "lobby.js"
     asset.write_text("first")
-    html = '<script src="/app.js"></script><a href="/lobby/status">Status</a><a href="/watch?match=42">Watch</a>'
+    html = '<script src="/lobby.js"></script><a href="/lobby/status">Status</a><a href="/watch?match=42">Watch</a>'
     before = server.version_assets(html)
     # Same byte count, different content must still create a new revision.
     asset.write_text("other")

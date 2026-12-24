@@ -43,7 +43,14 @@ async def client():
 
 
 async def test_static_assets_status_and_demo_timeline_endpoints(client):
-    for path in ("/", "/app.js", "/panels.js", "/inspector.js", "/favicon.svg"):
+    for path in (
+        "/",
+        "/tactical.bundle.js",
+        "/lobby.js",
+        "/embed.js",
+        "/style.css",
+        "/favicon.svg",
+    ):
         assert (await client.get(path)).status == 200
     manifest_asset = await (await client.get("/stylized-units.json")).json()
     assert manifest_asset["version"] == 1 and len(manifest_asset["models"]) >= 100

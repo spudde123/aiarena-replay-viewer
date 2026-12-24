@@ -47,7 +47,7 @@ import { terrainShade } from './terrain-shade.js';
 
 const $ = (id) => document.getElementById(id);
 
-class TacticalView {
+export class TacticalView {
   constructor() {
     this.canvas = $('tactical-canvas');
     this.active = false;
@@ -1326,4 +1326,3 @@ class TacticalView {
     }
   }
 }
-window.TacticalView = new TacticalView();

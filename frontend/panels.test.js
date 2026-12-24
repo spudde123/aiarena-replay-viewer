@@ -1,12 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import vm from 'node:vm';
+import { initPanels } from './ui/panels.js';
 
-const source = readFileSync(
-  new URL('../src/sc2_remote_viewer/static/panels.js', import.meta.url),
-  'utf8',
-);
 function harness({ wide = false, theater = false, fullscreen = false } = {}) {
   let activeElement = null;
   let focusCalls = 0;
@@ -103,11 +98,8 @@ function harness({ wide = false, theater = false, fullscreen = false } = {}) {
   };
   get('#inventory-filter').value = 'all';
   const media = { matches: wide, addEventListener() {} };
-  const window = { matchMedia: () => media };
-  vm.runInNewContext(source, {
-    window,
-    Node: Element,
-    Intl,
+  const api = initPanels({
+    window: { matchMedia: () => media },
     document: {
       get fullscreenElement() {
         return fullscreen ? get('#stage') : null;
@@ -122,11 +114,11 @@ function harness({ wide = false, theater = false, fullscreen = false } = {}) {
     },
   });
   return {
-    render: (state) => window.ReplayPanels.render(state),
-    layout: window.ReplayPanels.layout,
+    render: (value) => api.render(value),
+    layout: api.layout,
     fullscreen: (value) => {
       fullscreen = value;
-      window.ReplayPanels.layout();
+      api.layout();
     },
     media,
     get,

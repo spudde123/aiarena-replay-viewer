@@ -1,23 +1,16 @@
 /* Read-only roster and capture-paired unit popup. No SC2 unit commands. */
-(() => {
-  const $ = (selector) => document.querySelector(selector);
-  const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
-  const fmt = (value) => (value == null ? '—' : number.format(value));
-  const pretty = (name) =>
-    name
-      .replace(/([a-z])([A-Z])/g, '$1 $2')
-      .replace(/([a-zA-Z])([0-9])/g, '$1 $2')
-      .replace(/\b(\w+)(?:\s+\1)+\b/gi, '$1');
-  const el = (tag, className, text) => {
-    const element = document.createElement(tag);
-    if (className) {
-      element.className = className;
-    }
-    if (text !== undefined) {
-      element.textContent = text;
-    }
-    return element;
-  };
+
+import { createEl, fmt, pretty } from './format.js';
+
+export function initInspector({
+  document: doc = globalThis.document,
+  getProvider = () =>
+    globalThis.window?.ClipPlayer || globalThis.window?.TimelinePlayer,
+  setTimeout: setTimer = (...args) => globalThis.setTimeout(...args),
+  clearTimeout: clearTimer = (...args) => globalThis.clearTimeout(...args),
+} = {}) {
+  const $ = (selector) => doc.querySelector(selector);
+  const el = createEl(doc);
   let state = null;
   let canControl = false;
   let ownerKey = '';
@@ -26,14 +19,16 @@
   let page = 0;
   let pages = 1;
   let searchTimer = null;
+
   const owner = (id) =>
     state?.replay?.participants.find((p) => p.id === id)?.name ||
     `Player ${id}`;
   const emit = (type, tag) =>
-    document.dispatchEvent(
+    doc.dispatchEvent(
       new CustomEvent('inspect-command', { detail: { type, tag } }),
     );
   const active = () => !$('#panel-units').hidden;
+
   function controls() {
     const inspection = state?.inspection;
     const unit = inspection?.unit;
@@ -44,7 +39,7 @@
       ? `Selected #${inspection?.selected_tag} · ${inspection?.status === 'not_reported' ? 'not currently visible' : inspection?.error || 'unavailable'}`
       : `${pretty(unit.name)} · ${owner(unit.player_id)} · #${unit.tag}`;
     $('#selection-clear').disabled = $('#unit-clear').disabled;
-    document.querySelectorAll('.unit-choice').forEach((button) => {
+    doc.querySelectorAll('.unit-choice').forEach((button) => {
       button.disabled =
         !canControl || state?.inspection?.status === 'unavailable';
       button.setAttribute(
@@ -53,11 +48,13 @@
       );
     });
   }
+
   function coordinate(point) {
     return point
       ? `${fmt(point.x)}, ${fmt(point.y)}${point.z == null ? '' : `, ${fmt(point.z)}`}`
       : 'Not reported';
   }
+
   function facts(entries) {
     const list = el('dl', 'unit-facts');
     entries.forEach(([name, value]) => {
@@ -67,14 +64,15 @@
     });
     return list;
   }
+
   function meter(label, value, maximum, kind) {
     const wrapper = el('div', `vital ${kind}`);
-    const text = el('div', 'vital-label');
-    text.append(
+    const labelRow = el('div', 'vital-label');
+    labelRow.append(
       el('span', '', label),
       el('strong', '', `${fmt(value)} / ${fmt(maximum)}`),
     );
-    wrapper.append(text);
+    wrapper.append(labelRow);
     if (value != null && maximum != null && maximum > 0) {
       const bar = el('progress');
       bar.max = maximum;
@@ -87,6 +85,7 @@
     }
     return wrapper;
   }
+
   function detail() {
     const inspection = state?.inspection;
     const unit = inspection?.unit;
@@ -135,13 +134,18 @@
     vitals.append(
       meter('Health', unit.vitals.health, unit.vitals.health_max, 'health'),
     );
-    for (const [label, key, kind] of [
+    for (const [label, vitalKey, kind] of [
       ['Shields', 'shield', 'shields'],
       ['Energy', 'energy', 'energy'],
     ]) {
-      if (unit.vitals[key] !== 0 || unit.vitals[`${key}_max`] !== 0) {
+      if (unit.vitals[vitalKey] !== 0 || unit.vitals[`${vitalKey}_max`] !== 0) {
         vitals.append(
-          meter(label, unit.vitals[key], unit.vitals[`${key}_max`], kind),
+          meter(
+            label,
+            unit.vitals[vitalKey],
+            unit.vitals[`${vitalKey}_max`],
+            kind,
+          ),
         );
       }
     }
@@ -293,13 +297,13 @@
       container.scrollTop = 0;
     }
   }
+
   function renderRoster(data) {
     page = data.page;
     pages = data.pages;
     const list = $('#unit-roster');
     const top = list.scrollTop;
-    const focused =
-      document.activeElement?.closest('.unit-choice')?.dataset.tag;
+    const focused = doc.activeElement?.closest('.unit-choice')?.dataset.tag;
     const keys = data.items.map((unit) => unit.tag).join(',');
     const stable = data.items.length > 0 && list.dataset.keys === keys;
     const existing = new Map(
@@ -359,7 +363,7 @@
     const again = [...list.querySelectorAll('.unit-choice')].find(
       (button) => button.dataset.tag === focused,
     );
-    if (focused && document.activeElement !== again) {
+    if (focused && doc.activeElement !== again) {
       (again || list).focus({ preventScroll: true });
     }
     $('#unit-roster-status').textContent = data.available
@@ -372,12 +376,13 @@
     $('#unit-next').disabled = page + 1 >= pages;
     controls();
   }
+
   let lastRosterFrame = -1;
   async function refresh() {
     if (!active() || !state) {
       return;
     }
-    const provider = window.ClipPlayer || window.TimelinePlayer;
+    const provider = getProvider();
     if (!provider?.roster) {
       return;
     }
@@ -408,11 +413,13 @@
       $('#unit-roster').dataset.keys = '';
     }
   }
+
   function invalidate() {
     page = 0;
     lastRosterFrame = -1;
     refresh();
   }
+
   function update(value, connected) {
     const changedSession = state?.session_id !== value.session_id;
     state = value;
@@ -445,10 +452,11 @@
     }
     detail();
   }
+
   $('#unit-player').onchange = invalidate;
   $('#unit-search').oninput = () => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(invalidate, 150);
+    clearTimer(searchTimer);
+    searchTimer = setTimer(invalidate, 150);
   };
   $('#unit-refresh').onclick = () => {
     lastRosterFrame = -1;
@@ -480,7 +488,7 @@
       emit('focus', state.inspection.selected_tag);
     }
   };
-  document.addEventListener('inspect-type', (event) => {
+  doc.addEventListener('inspect-type', (event) => {
     typeId = event.detail.type_id;
     $('#unit-player').value = String(event.detail.player_id);
     $('#unit-search').value = '';
@@ -488,10 +496,11 @@
       `${owner(event.detail.player_id)} · ${pretty(event.detail.name)} · type ${typeId}`;
     $('#unit-type-scope').hidden = false;
     invalidate();
-    document.dispatchEvent(new CustomEvent('viewer-tab', { detail: 'units' }));
+    doc.dispatchEvent(new CustomEvent('viewer-tab', { detail: 'units' }));
   });
-  document.addEventListener('viewer-tab-changed', refresh);
-  window.UnitInspector = {
+  doc.addEventListener('viewer-tab-changed', refresh);
+
+  return {
     update,
     disconnected: () => {
       canControl = false;
@@ -499,4 +508,4 @@
       $('#unit-popup').hidden = true;
     },
   };
-})();
+}
