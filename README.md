@@ -41,7 +41,7 @@ docker run --rm -p 127.0.0.1:8080:8080 sc2-remote-viewer
 ## Native install
 
 Requires **Python 3.11** and [uv](https://docs.astral.sh/uv/) (Node and Blender
-are only needed if you edit the 3D frontend or models):
+are only needed if you edit the frontend or models):
 
 ```sh
 uv sync --locked

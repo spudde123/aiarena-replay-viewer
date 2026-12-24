@@ -21,13 +21,15 @@
 
 ## Browser renderer
 
-- The Three.js source is in `frontend/`; dependencies are locked by npm.
+- All browser JS source (Three.js renderer and UI controllers under `frontend/ui/`)
+  is in `frontend/`; dependencies are locked by npm.
 - After JS/CSS edits, run Biome (`npm run format` / `npm run check`), `npm run build`
   (when `frontend/` changes), and `npm test` (run `npm ci` first if needed).
-  Include the updated `src/sc2_remote_viewer/static/tactical.bundle.js` and
-  `three-LICENSE.txt`; users should not need Node to run the Python package.
-  Do not edit the generated bundle by hand.
-- Check plain browser scripts with `node --check`. Keep assets local, not CDN-hosted.
+  Include the updated generated bundles under `src/sc2_remote_viewer/static/`
+  (`tactical.bundle.js`, `lobby.js`, `embed.js`) and `three-LICENSE.txt`; users
+  should not need Node to run the Python package. Do not edit generated bundles
+  by hand.
+- Keep assets local, not CDN-hosted.
 - Blender art is documented in `assets/README.md`. Preserve unrelated Blender
   scenes, rebuild/export GLB + manifest after model changes, and keep the editable
   `.blend` source. Do not replace lowered/burrowed/pathable markers with solid art.
