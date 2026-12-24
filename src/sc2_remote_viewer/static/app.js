@@ -31,7 +31,10 @@ function enableControls() {
   $('#timeline-scrubber').disabled = !ready;
 }
 
-function updateScrubber({ manifest, playheadLoop, buffering }) {
+let lastPlayedStyle = '';
+let lastScrubberLoop = -1;
+
+function updateScrubber({ manifest, playheadLoop, buffering, playheadOnly }) {
   if (!manifest) {
     return;
   }
@@ -40,19 +43,28 @@ function updateScrubber({ manifest, playheadLoop, buffering }) {
     manifest.buffered_loops || 0,
     1,
   );
+  const playedRatio = Math.max(0, Math.min(1, (playheadLoop || 0) / total));
+  const roundedLoop = Math.round(playheadLoop || 0);
+  const scrubber = $('#timeline-scrubber');
+  const track = $('#scrubber-track');
+  if (!scrubbing && roundedLoop !== lastScrubberLoop) {
+    lastScrubberLoop = roundedLoop;
+    scrubber.value = String(roundedLoop);
+  }
+  const playedStyle = `${(playedRatio * 100).toFixed(2)}%`;
+  if (playedStyle !== lastPlayedStyle) {
+    lastPlayedStyle = playedStyle;
+    track.style.setProperty('--played', playedStyle);
+  }
+  if (playheadOnly) {
+    return;
+  }
   const bufferedRatio = Math.max(
     0,
     Math.min(1, (manifest.buffered_loops || 0) / total),
   );
-  const playedRatio = Math.max(0, Math.min(1, (playheadLoop || 0) / total));
-  const scrubber = $('#timeline-scrubber');
   scrubber.max = String(total);
-  if (!scrubbing) {
-    scrubber.value = String(Math.round(playheadLoop || 0));
-  }
-  const track = $('#scrubber-track');
   track.style.setProperty('--buffered', `${(bufferedRatio * 100).toFixed(2)}%`);
-  track.style.setProperty('--played', `${(playedRatio * 100).toFixed(2)}%`);
   const pct = Math.round(bufferedRatio * 100);
   if (manifest.status === 'ready') {
     $('#buffer-status').textContent = '';
@@ -524,6 +536,7 @@ $('#theater').onclick = () => {
   const active = document.body.classList.toggle('theater');
   $('#theater').setAttribute('aria-pressed', String(active));
   window.ReplayPanels?.layout?.();
+  window.TacticalView?.invalidateLayout?.();
 };
 $('#fullscreen').onclick = async () => {
   try {
@@ -541,6 +554,7 @@ document.addEventListener('fullscreenchange', () => {
     ? 'Exit fullscreen'
     : 'Fullscreen';
   window.ReplayPanels?.layout?.();
+  window.TacticalView?.invalidateLayout?.();
 });
 
 window.addEventListener('keydown', (event) => {

@@ -137,6 +137,7 @@
   function decodeChunk(chunk) {
     const unitsMap = new Map();
     const detailsMap = new Map();
+    let detailsSnapshot = null;
     let creep = null;
     let activity = null;
     const frames = [];
@@ -176,20 +177,35 @@
         for (const item of raw.details) {
           detailsMap.set(detailTag(item), item);
         }
+        detailsSnapshot = new Map(detailsMap);
       } else if (raw.details_delta) {
-        for (const tag of raw.details_delta.del) {
-          detailsMap.delete(tag);
-        }
-        for (const item of raw.details_delta.set) {
-          detailsMap.set(detailTag(item), item);
+        const hasChanges =
+          raw.details_delta.del.length > 0 || raw.details_delta.set.length > 0;
+        if (hasChanges) {
+          for (const tag of raw.details_delta.del) {
+            detailsMap.delete(tag);
+          }
+          for (const item of raw.details_delta.set) {
+            detailsMap.set(detailTag(item), item);
+          }
+          detailsSnapshot = new Map(detailsMap);
+        } else if (!detailsSnapshot) {
+          detailsSnapshot = new Map(detailsMap);
         }
       }
 
+      const units = [...unitsMap.values()];
       frames.push({
         frame_id: raw.frame_id,
         game_loop: raw.game_loop,
-        units: [...unitsMap.values()],
-        unitsByTag: new Map(unitsMap),
+        units,
+        _unitsByTag: null,
+        get unitsByTag() {
+          if (!this._unitsByTag) {
+            this._unitsByTag = new Map(this.units.map((r) => [r[0], r]));
+          }
+          return this._unitsByTag;
+        },
         omitted_units: raw.omitted_units || 0,
         creep_available: Boolean(raw.creep_available),
         creep,
@@ -197,7 +213,7 @@
         details_available: Boolean(raw.details_available),
         details_error: raw.details_error || null,
         omitted_details: raw.omitted_details || 0,
-        detailsByTag: new Map(detailsMap),
+        detailsByTag: detailsSnapshot || new Map(),
       });
     }
     return {
@@ -514,6 +530,10 @@
       this.positionRequest = 0;
       this.sequence = 0;
       this.lastPresentedKey = '';
+      this._cachedState = null;
+      this._cachedNextFrame = null;
+      this._cachedPacketA = null;
+      this._cachedPacketB = null;
       this.lastTick = null;
       this.pollTimer = null;
       this.rafId = null;
@@ -579,19 +599,28 @@
         this.scheduleManifestPoll();
       }
 
-      const tick = (now) => {
-        if (this.stopped) {
-          return;
-        }
-        this.tick(now);
+      if (typeof window.TacticalView?.setFrameCallback === 'function') {
+        window.TacticalView.setFrameCallback((now) => {
+          if (!this.stopped) {
+            this.tick(now);
+          }
+        });
+      } else {
+        const tick = (now) => {
+          if (this.stopped) {
+            return;
+          }
+          this.tick(now);
+          this.rafId = requestAnimationFrame(tick);
+        };
         this.rafId = requestAnimationFrame(tick);
-      };
-      this.rafId = requestAnimationFrame(tick);
+      }
     }
 
     stop() {
       this.positionRequest++;
       this.stopped = true;
+      window.TacticalView?.setFrameCallback?.(null);
       if (this.pollTimer !== null) {
         clearTimeout(this.pollTimer);
         this.pollTimer = null;
@@ -605,6 +634,11 @@
       this.chunkBackoff.clear();
       this.unavailable = false;
       this.lastTick = null;
+      this.lastPresentedKey = '';
+      this._cachedState = null;
+      this._cachedNextFrame = null;
+      this._cachedPacketA = null;
+      this._cachedPacketB = null;
     }
 
     haltUnavailable(message) {
@@ -702,7 +736,7 @@
       }, delayMs);
     }
 
-    notifyProgress() {
+    notifyProgress(playheadOnly = false) {
       if (!this.manifest) {
         return;
       }
@@ -712,6 +746,7 @@
         paused: this.paused,
         speed: this.speed,
         buffering: this.buffering,
+        playheadOnly,
       });
     }
 
@@ -877,8 +912,31 @@
         }
       }
 
-      const key = `${this.currentChunkIndex}:${this.currentFrameIndex}:${this.selectedTag || ''}:${this.paused}:${this.speed}:${this.buffering}`;
-      if (key !== this.lastPresentedKey) {
+      const atEnd =
+        this.manifest?.status === 'ready' &&
+        this.playheadLoop >= this.manifest.buffered_loops;
+      const key = `${this.currentChunkIndex}:${this.currentFrameIndex}:${this.selectedTag || ''}:${this.paused}:${this.speed}:${this.buffering}:${atEnd}`;
+      const stateChanged = key !== this.lastPresentedKey;
+      if (
+        !forceSnap &&
+        !stateChanged &&
+        nextFrame === this._cachedNextFrame &&
+        this._cachedPacketA
+      ) {
+        if (typeof window.TacticalView.setBlend === 'function') {
+          window.TacticalView.setBlend(fraction, allowBlend);
+        } else {
+          window.TacticalView.presentTimeline(
+            this._cachedPacketA,
+            this._cachedPacketB,
+            fraction,
+            allowBlend,
+          );
+        }
+        this.notifyProgress(true);
+        return this._cachedState;
+      }
+      if (stateChanged) {
         this.lastPresentedKey = key;
         this.sequence++;
       }
@@ -913,13 +971,17 @@
             state,
           }
         : null;
+      this._cachedState = state;
+      this._cachedNextFrame = nextFrame;
+      this._cachedPacketA = packetA;
+      this._cachedPacketB = packetB;
       window.TacticalView.presentTimeline(
         packetA,
         packetB,
         fraction,
         allowBlend,
       );
-      this.notifyProgress();
+      this.notifyProgress(false);
       return state;
     }
 

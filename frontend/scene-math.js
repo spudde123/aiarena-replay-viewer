@@ -335,12 +335,9 @@ export function glyphKind(flags, isPlayer, footprint) {
   return flags & 1 ? 2 : 0;
 }
 
-export function blendRows(previous, current, fraction, allow) {
-  if (!allow || fraction >= 1) {
-    return current;
-  }
+export function prepareBlend(previous, current) {
   const next = new Map(current.map((u) => [u[0], u]));
-  return previous.map((p) => {
+  const pairs = previous.map((p) => {
     const u = next.get(p[0]);
     // Hold births/deaths, vitals, morphs and teleports to the snapshot boundary.
     if (
@@ -350,14 +347,35 @@ export function blendRows(previous, current, fraction, allow) {
       !sameFlags(p[10], u[10]) ||
       Math.hypot(p[3] - u[3], p[4] - u[4], p[5] - u[5]) > 8
     ) {
-      return p;
+      return [p, null];
     }
-    const r = [...p];
-    for (const i of [3, 4, 5]) {
-      r[i] = p[i] + (u[i] - p[i]) * fraction;
-    }
-    return r;
+    return [p, u];
   });
+  return {
+    pairs,
+    out: pairs.map(([p, u]) => (u ? [...p] : p)),
+  };
+}
+
+export function applyBlend(plan, fraction) {
+  const { pairs, out } = plan;
+  for (let i = 0; i < pairs.length; i++) {
+    const [p, u] = pairs[i];
+    if (u) {
+      const r = out[i];
+      r[3] = p[3] + (u[3] - p[3]) * fraction;
+      r[4] = p[4] + (u[4] - p[4]) * fraction;
+      r[5] = p[5] + (u[5] - p[5]) * fraction;
+    }
+  }
+  return out;
+}
+
+export function blendRows(previous, current, fraction, allow) {
+  if (!allow || fraction >= 1) {
+    return current;
+  }
+  return applyBlend(prepareBlend(previous, current), fraction);
 }
 
 /* Slope [east, north] of the ground under a static footprint, plus the center height
@@ -520,52 +538,61 @@ export function terrainGeometry(bytes, width, height, scale, offset) {
       }
     }
   }
-  const positions = [];
+  const hasWall = (cell, other, a, b, c, d) =>
+    Math.abs(
+      corners[(cell * 4 + a) * 3 + 2] - corners[(other * 4 + b) * 3 + 2],
+    ) > 0.01 ||
+    Math.abs(
+      corners[(cell * 4 + d) * 3 + 2] - corners[(other * 4 + c) * 3 + 2],
+    ) > 0.01;
+  let quadCount = width * height;
+  for (let y = 0; y < height; y++) {
+    const rowBase = y * width;
+    for (let x = 0; x < width; x++) {
+      const cell = rowBase + x;
+      if (x + 1 < width && hasWall(cell, cell + 1, 1, 0, 3, 2)) {
+        quadCount++;
+      }
+      if (y + 1 < height && hasWall(cell, cell + width, 2, 1, 0, 3)) {
+        quadCount++;
+      }
+    }
+  }
+  const positions = new Float32Array(quadCount * 18);
   // Undisplaced grid coordinates keep per-cell shading glued to its own cell.
-  const cells = [];
+  const cells = new Float32Array(quadCount * 12);
+  let pOff = 0;
+  let cOff = 0;
   const push = (cell, corner) => {
     const k = (cell * 4 + corner) * 3;
-    positions.push(corners[k], corners[k + 2], -corners[k + 1]);
-    cells.push(
-      (cell % width) + (corner === 1 || corner === 2 ? 1 : 0),
-      Math.floor(cell / width) + (corner > 1 ? 1 : 0),
-    );
+    positions[pOff++] = corners[k];
+    positions[pOff++] = corners[k + 2];
+    positions[pOff++] = -corners[k + 1];
+    const cx = cell % width;
+    const cy = (cell - cx) / width;
+    cells[cOff++] = cx + (corner === 1 || corner === 2 ? 1 : 0);
+    cells[cOff++] = cy + (corner > 1 ? 1 : 0);
   };
-  const quad = (points) => {
-    for (const n of [0, 1, 2, 0, 2, 3]) {
-      push(points[n][0], points[n][1]);
-    }
+  const quad = (c0, k0, c1, k1, c2, k2, c3, k3) => {
+    push(c0, k0);
+    push(c1, k1);
+    push(c2, k2);
+    push(c0, k0);
+    push(c2, k2);
+    push(c3, k3);
   };
   // Joins one cell's edge (a, d) to its neighbor's (b, c) where heights differ.
   // This order makes the normal face the lower cell whichever side is higher.
-  const wall = (cell, other, a, b, c, d) => {
-    const drop = (p, q) =>
-      Math.abs(
-        corners[(cell * 4 + p) * 3 + 2] - corners[(other * 4 + q) * 3 + 2],
-      );
-    if (drop(a, b) > 0.01 || drop(d, c) > 0.01) {
-      quad([
-        [cell, a],
-        [other, b],
-        [other, c],
-        [cell, d],
-      ]);
-    }
-  };
   for (let y = 0; y < height; y++) {
+    const rowBase = y * width;
     for (let x = 0; x < width; x++) {
-      const cell = y * width + x;
-      quad([
-        [cell, 0],
-        [cell, 1],
-        [cell, 2],
-        [cell, 3],
-      ]);
-      if (x + 1 < width) {
-        wall(cell, cell + 1, 1, 0, 3, 2);
+      const cell = rowBase + x;
+      quad(cell, 0, cell, 1, cell, 2, cell, 3);
+      if (x + 1 < width && hasWall(cell, cell + 1, 1, 0, 3, 2)) {
+        quad(cell, 1, cell + 1, 0, cell + 1, 3, cell, 2);
       }
-      if (y + 1 < height) {
-        wall(cell, cell + width, 2, 1, 0, 3);
+      if (y + 1 < height && hasWall(cell, cell + width, 2, 1, 0, 3)) {
+        quad(cell, 2, cell + width, 1, cell + width, 0, cell, 3);
       }
     }
   }

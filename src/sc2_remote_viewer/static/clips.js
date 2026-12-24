@@ -97,6 +97,10 @@
   let elapsed = 0;
   let previousTime;
   let presentedKey;
+  let cachedState = null;
+  let cachedNextFrame = null;
+  let cachedPacketA = null;
+  let cachedPacketB = null;
   let rafId = null;
   let stopped = false;
   const $ = (id) => document.getElementById(id);
@@ -197,33 +201,54 @@
   }
   function present(forceSnap = false) {
     const frame = frames[index];
-    const state = buildFrameState(frame);
     const key = `${index}:${selected || ''}:${paused}:${speed}`;
     const stateChanged = key !== presentedKey;
-    if (stateChanged) {
-      presentedKey = key;
-      sequence++;
-    }
-    let nextPacket = null;
+    let nextFrame = null;
     let fraction = 1;
     let allowBlend = false;
     if (!forceSnap && !paused && index + 1 < frames.length) {
-      const nextFrame = frames[index + 1];
-      const span = nextFrame.game_loop - frame.game_loop;
+      const candidate = frames[index + 1];
+      const span = candidate.game_loop - frame.game_loop;
       if (span > 0) {
         const playheadLoop = frames[0].game_loop + elapsed * 22.4;
         fraction = Math.max(
           0,
           Math.min(1, (playheadLoop - frame.game_loop) / span),
         );
-        nextPacket = makePacket(nextFrame, state);
+        nextFrame = candidate;
         allowBlend = true;
       }
     }
-    if (stateChanged || allowBlend) {
+    if (
+      !forceSnap &&
+      !stateChanged &&
+      nextFrame === cachedNextFrame &&
+      cachedPacketA
+    ) {
+      if (allowBlend) {
+        if (typeof window.TacticalView.setBlend === 'function') {
+          window.TacticalView.setBlend(fraction, allowBlend);
+        } else {
+          window.TacticalView.presentClip(
+            cachedPacketA,
+            cachedPacketB,
+            fraction,
+            allowBlend,
+          );
+        }
+      }
+    } else if (stateChanged || allowBlend || forceSnap) {
+      if (stateChanged) {
+        presentedKey = key;
+        sequence++;
+      }
+      cachedState = buildFrameState(frame);
+      cachedNextFrame = nextFrame;
+      cachedPacketA = makePacket(frame, cachedState);
+      cachedPacketB = nextFrame ? makePacket(nextFrame, cachedState) : null;
       window.TacticalView.presentClip(
-        makePacket(frame, state),
-        nextPacket,
+        cachedPacketA,
+        cachedPacketB,
         fraction,
         allowBlend,
       );
@@ -335,17 +360,30 @@
           present();
         }
         previousTime = now;
-        rafId = requestAnimationFrame(tick);
       }
-      rafId = requestAnimationFrame(tick);
+      if (typeof window.TacticalView?.setFrameCallback === 'function') {
+        window.TacticalView.setFrameCallback(tick);
+      } else {
+        const loop = (now) => {
+          if (stopped) {
+            return;
+          }
+          tick(now);
+          rafId = requestAnimationFrame(loop);
+        };
+        rafId = requestAnimationFrame(loop);
+      }
     },
     stop() {
       stopped = true;
+      window.TacticalView?.setFrameCallback?.(null);
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
         rafId = null;
       }
       previousTime = undefined;
+      presentedKey = undefined;
+      cachedState = cachedNextFrame = cachedPacketA = cachedPacketB = null;
     },
     command(type, values) {
       if (!data) {

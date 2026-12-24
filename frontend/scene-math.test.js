@@ -274,7 +274,7 @@ test('flat cells and vertical cliff faces, normals wind upward', () => {
   const cliff = terrainGeometry(new Uint8Array([1, 3]), 2, 1, 1, 0);
   assert.equal(cliff.positions.length, 54);
   assert.deepEqual(
-    cliff.positions.slice(0, 9).map((v) => v || 0),
+    Array.from(cliff.positions.slice(0, 9), (v) => v || 0),
     [0, 1, 0, 1, 1, 0, 1, 1, -1],
   );
 });

@@ -7,7 +7,7 @@ import { createHealthBars, setHealthBar } from './health-bars.js';
 import { finishInstances } from './instance-updates.js';
 import { outlineWidth } from './model-outline.js';
 import {
-  blendRows,
+  applyBlend,
   CLOAK_FLAGS,
   clippedFootprint,
   cloakHint,
@@ -18,6 +18,7 @@ import {
   glyphKind,
   glyphPresentation,
   groundTilt,
+  prepareBlend,
   presentationRow,
   renderWorld,
   spanZoom,
@@ -63,6 +64,17 @@ class TacticalView {
     this.lastHoverText = '';
     this.pendingHover = null;
     this.arrowsVisible = false;
+    this.instancesDirty = true;
+    this.renderDirty = true;
+    this.overlayDirty = true;
+    this.obstaclesDirty = true;
+    this._cachedObstacles = null;
+    this._playersRef = null;
+    this._blendA = null;
+    this._blendB = null;
+    this._blendPlan = null;
+    this._rowsByTag = null;
+    this._frameCallback = null;
     this.canvas.addEventListener('webglcontextlost', (event) => {
       event.preventDefault();
       this.stop();
@@ -105,6 +117,17 @@ class TacticalView {
       `${this.unitSize.toFixed(1)}× (visual only)`,
     );
     $('unit-size-value').textContent = `${this.unitSize.toFixed(1)}×`;
+    this.instancesDirty = true;
+    this.renderDirty = true;
+    this.overlayDirty = true;
+  }
+  setFrameCallback(fn) {
+    this._frameCallback = fn || null;
+  }
+  invalidateLayout() {
+    this.obstaclesDirty = true;
+    this.overlayDirty = true;
+    this.renderDirty = true;
   }
   presentationRow(row) {
     return row[10] & ~CLOAK_FLAGS
@@ -140,6 +163,10 @@ class TacticalView {
     this.controls.mouseButtons.RIGHT = THREE.MOUSE.PAN;
     this.controls.minZoom = 0.35;
     this.controls.maxZoom = 20;
+    this.controls.addEventListener('change', () => {
+      this.renderDirty = true;
+      this.overlayDirty = true;
+    });
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.add(new THREE.HemisphereLight(0xdce9ff, 0x4a4d5c, 2.1));
@@ -204,6 +231,9 @@ class TacticalView {
     this.camera.top = extent;
     this.camera.bottom = -extent;
     this.camera.updateProjectionMatrix();
+    this.obstaclesDirty = true;
+    this.overlayDirty = true;
+    this.renderDirty = true;
   }
   decodeMapGrid(value) {
     const w = this.terrain.heights.width;
@@ -279,12 +309,20 @@ class TacticalView {
   }
   build(terrain) {
     if (this.root) {
+      const disposedGeo = new Set();
+      const disposedMat = new Set();
       this.root.traverse((obj) => {
         if (obj.isInstancedMesh) {
           obj.dispose();
         }
-        obj.geometry?.dispose();
-        obj.material?.dispose();
+        if (obj.geometry && !disposedGeo.has(obj.geometry)) {
+          disposedGeo.add(obj.geometry);
+          obj.geometry.dispose();
+        }
+        if (obj.material && !disposedMat.has(obj.material)) {
+          disposedMat.add(obj.material);
+          obj.material.dispose();
+        }
       });
       this.scene.remove(this.root);
       for (const t of Object.values(this.textures)) {
@@ -351,7 +389,6 @@ class TacticalView {
     const relief = this.reliefTexture(pathBytes);
     this.textures = {
       creep: this.texture(null, 0),
-      visibility: this.texture(null, 2),
       ground,
       shade: relief.texture,
     };
@@ -378,22 +415,24 @@ class TacticalView {
         }
       });
       outline.closePath();
-      const geometry = new THREE.ExtrudeGeometry(outline, {
+      const g = new THREE.ExtrudeGeometry(outline, {
         depth: 1,
         bevelEnabled: false,
       });
-      geometry.rotateX(-Math.PI / 2);
-      geometry.translate(0, -0.5, 0);
-      return geometry;
+      g.rotateX(-Math.PI / 2);
+      g.translate(0, -0.5, 0);
+      return g;
     };
     const decal = (kind) => decalGeometry(DECALS.get(kind));
+    const boxGeo = new THREE.BoxGeometry(2, 1, 2);
+    const octGeo = new THREE.OctahedronGeometry(1).scale(1, 0.5, 1);
     const shapes = [
       new THREE.CylinderGeometry(0.7, 1, 1, 5),
-      new THREE.BoxGeometry(2, 1, 2),
-      new THREE.OctahedronGeometry(1).scale(1, 0.5, 1),
-      new THREE.OctahedronGeometry(1).scale(1, 0.5, 1),
+      boxGeo,
+      octGeo,
+      octGeo,
       new THREE.CylinderGeometry(1, 1, 1, 8),
-      new THREE.BoxGeometry(2, 1, 2),
+      boxGeo,
       cutoutShape(6),
       decal(7),
       decal(8),
@@ -402,49 +441,26 @@ class TacticalView {
       decal(11),
       decal(12),
     ];
-    this.meshes = shapes.map((shape, kind) => {
-      const marker = DECALS.has(kind);
-      const material = marker
-        ? decalMaterial(DECALS.get(kind))
-        : new THREE.MeshLambertMaterial();
-      const mesh = new THREE.InstancedMesh(shape, material, 8192);
-      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      mesh.frustumCulled = false;
-      mesh.boundingSphere = new THREE.Sphere(
-        new THREE.Vector3(w / 2, 0, -h / 2),
-        Math.hypot(w, h) + 128,
-      );
-      mesh.castShadow = !marker;
-      mesh.receiveShadow = true;
-      if (marker) {
-        mesh.renderOrder = -1; // under every other translucent body
-        mesh.setColorAt(0, this._color);
-      }
-      if (kind === 8 || kind === 11) {
-        mesh.raycast = () => {}; // exact-radius picking uses markerPick
-      }
-      mesh.count = 0;
-      mesh.tags = [];
-      this.root.add(mesh);
-      return mesh;
-    });
-    const pickDisc = new THREE.CircleGeometry(1, 24);
-    pickDisc.rotateX(-Math.PI / 2);
-    this.markerPick = new THREE.InstancedMesh(
-      pickDisc,
-      new THREE.MeshBasicMaterial({
-        side: THREE.DoubleSide,
-        colorWrite: false,
-        depthWrite: false,
-      }),
-      8192,
+    this._bound = new THREE.Sphere(
+      new THREE.Vector3(w / 2, 0, -h / 2),
+      Math.hypot(w, h) + 128,
     );
-    this.markerPick.frustumCulled = false;
-    this.markerPick.count = 0;
-    this.markerPick.tags = [];
-    this.markerPick.boundingSphere = this.meshes[0].boundingSphere.clone();
-    this.root.add(this.markerPick);
-    this.bars = createHealthBars();
+    this._glyphShapes = shapes;
+    this._glyphMaterials = shapes.map((_, kind) =>
+      DECALS.has(kind)
+        ? decalMaterial(DECALS.get(kind))
+        : new THREE.MeshLambertMaterial(),
+    );
+    this.meshes = shapes.map((_, kind) => this._createGlyphMesh(kind, 32));
+    this._pickDiscGeo = new THREE.CircleGeometry(1, 24);
+    this._pickDiscGeo.rotateX(-Math.PI / 2);
+    this._pickDiscMat = new THREE.MeshBasicMaterial({
+      side: THREE.DoubleSide,
+      colorWrite: false,
+      depthWrite: false,
+    });
+    this.markerPick = this._createMarkerPick(32);
+    this.bars = createHealthBars(64);
     this.root.add(this.bars);
     this.ring = new THREE.Mesh(
       new THREE.RingGeometry(0.97, 1, 48),
@@ -458,25 +474,145 @@ class TacticalView {
     this.ring.renderOrder = 5;
     this.root.add(this.ring);
     // A bounded, non-pickable amber billboard ring; depth testing avoids seeing through terrain.
-    this.firingMesh = new THREE.InstancedMesh(
-      new THREE.RingGeometry(0.84, 1, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0xffbb44,
-        transparent: true,
-        opacity: 0.85,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        toneMapped: false,
-      }),
-      8192,
-    );
-    this.firingMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.firingMesh.frustumCulled = false;
-    this.firingMesh.count = 0;
-    this.firingMesh.renderOrder = 3;
-    this.root.add(this.firingMesh);
+    this._firingGeo = new THREE.RingGeometry(0.84, 1, 24);
+    this._firingMat = new THREE.MeshBasicMaterial({
+      color: 0xffbb44,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    this.firingMesh = this._createFiringMesh(32);
     this.reset();
+  }
+  _nextCapacity(needed) {
+    return Math.min(8192, 2 ** Math.ceil(Math.log2(Math.max(32, needed))));
+  }
+  _createGlyphMesh(kind, capacity, prev = null) {
+    const marker = DECALS.has(kind);
+    const mesh = new THREE.InstancedMesh(
+      this._glyphShapes[kind],
+      this._glyphMaterials[kind],
+      capacity,
+    );
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(
+      new Float32Array(capacity * 3).fill(1),
+      3,
+    ).setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.boundingSphere = this._bound.clone();
+    mesh.castShadow = !marker;
+    mesh.receiveShadow = true;
+    if (marker) {
+      mesh.renderOrder = -1; // under every other translucent body
+    }
+    if (kind === 8 || kind === 11) {
+      mesh.raycast = () => {}; // exact-radius picking uses markerPick
+    }
+    mesh.count = 0;
+    mesh.tags = prev ? prev.tags : [];
+    if (prev) {
+      mesh.instanceMatrix.array.set(prev.instanceMatrix.array);
+      mesh.instanceColor.array.set(prev.instanceColor.array);
+      this.root.remove(prev);
+      prev.dispose();
+    }
+    this.root.add(mesh);
+    return mesh;
+  }
+  _ensureGlyphMesh(kind, needed) {
+    const current = this.meshes[kind];
+    if (needed <= current.instanceMatrix.count) {
+      return current;
+    }
+    const grown = this._createGlyphMesh(
+      kind,
+      this._nextCapacity(needed),
+      current,
+    );
+    this.meshes[kind] = grown;
+    return grown;
+  }
+  _createMarkerPick(capacity, prev = null) {
+    const mesh = new THREE.InstancedMesh(
+      this._pickDiscGeo,
+      this._pickDiscMat,
+      capacity,
+    );
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.tags = prev ? prev.tags : [];
+    mesh.boundingSphere = this._bound.clone();
+    if (prev) {
+      mesh.instanceMatrix.array.set(prev.instanceMatrix.array);
+      this.root.remove(prev);
+      prev.dispose();
+    }
+    this.root.add(mesh);
+    return mesh;
+  }
+  _ensureMarkerPick(needed) {
+    if (needed <= this.markerPick.instanceMatrix.count) {
+      return this.markerPick;
+    }
+    this.markerPick = this._createMarkerPick(
+      this._nextCapacity(needed),
+      this.markerPick,
+    );
+    return this.markerPick;
+  }
+  _ensureBars(needed) {
+    if (needed <= this.bars.instanceMatrix.count) {
+      return this.bars;
+    }
+    const prev = this.bars;
+    const grown = createHealthBars(this._nextCapacity(needed));
+    grown.instanceMatrix.array.set(prev.instanceMatrix.array);
+    grown.instanceColor.array.set(prev.instanceColor.array);
+    this.root.remove(prev);
+    prev.geometry.dispose();
+    prev.material.dispose();
+    prev.dispose();
+    this.root.add(grown);
+    this.bars = grown;
+    return grown;
+  }
+  _createFiringMesh(capacity, prev = null) {
+    const mesh = new THREE.InstancedMesh(
+      this._firingGeo,
+      this._firingMat,
+      capacity,
+    );
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceColor = new THREE.InstancedBufferAttribute(
+      new Float32Array(capacity * 3).fill(1),
+      3,
+    ).setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.count = 0;
+    mesh.renderOrder = 3;
+    if (prev) {
+      mesh.instanceMatrix.array.set(prev.instanceMatrix.array);
+      mesh.instanceColor.array.set(prev.instanceColor.array);
+      this.root.remove(prev);
+      prev.dispose();
+    }
+    this.root.add(mesh);
+    return mesh;
+  }
+  _ensureFiringMesh(needed) {
+    if (needed <= this.firingMesh.instanceMatrix.count) {
+      return this.firingMesh;
+    }
+    this.firingMesh = this._createFiringMesh(
+      this._nextCapacity(needed),
+      this.firingMesh,
+    );
+    return this.firingMesh;
   }
   reset() {
     if (!this.terrain) {
@@ -640,12 +776,18 @@ class TacticalView {
     this.blendFraction = 1;
     this.allowBlend = false;
     this.problem = null;
-    this.maps = { visibility: null, creep: null };
-    this.appliedMaps = null;
+    this.appliedCreep = undefined;
     this.mapFrame = -1;
     this.coveredFrame = -1;
     this.lastStateFrame = -1;
     this.lastStatusText = null;
+    this._playersRef = null;
+    this._blendA = this._blendB = this._blendPlan = null;
+    this._rowsByTag = null;
+    this.instancesDirty = true;
+    this.renderDirty = true;
+    this.overlayDirty = true;
+    this.obstaclesDirty = true;
     this.firing.reset();
     $('order-overlay').hidden = false;
     if (camera) {
@@ -664,26 +806,38 @@ class TacticalView {
     this.previous = {
       ...packet,
       received: packet.received ?? now,
-      maps: {
-        visibility: packet.visibility ?? null,
-        creep: packet.creep ?? null,
-      },
+      creepData: packet.creep ?? null,
     };
     this.next = nextPacket
       ? {
           ...nextPacket,
           received: nextPacket.received ?? now,
-          maps: {
-            visibility: nextPacket.visibility ?? null,
-            creep: nextPacket.creep ?? null,
-          },
+          creepData: nextPacket.creep ?? null,
         }
       : this.previous;
     this.blendFraction = fraction;
     this.allowBlend = Boolean(allowBlend && nextPacket);
-    this.players = new Map(
-      (packet.state.replay?.participants || []).map((p) => [p.id, p]),
+    const participants = packet.state.replay?.participants || null;
+    if (participants !== this._playersRef) {
+      this._playersRef = participants;
+      this.players = new Map((participants || []).map((p) => [p.id, p]));
+    }
+    this.instancesDirty = true;
+    this.renderDirty = true;
+    this.overlayDirty = true;
+  }
+  setBlend(fraction, allowBlend = true) {
+    const nextAllow = Boolean(
+      allowBlend && this.next && this.next !== this.previous,
     );
+    if (this.blendFraction === fraction && this.allowBlend === nextAllow) {
+      return;
+    }
+    this.blendFraction = fraction;
+    this.allowBlend = nextAllow;
+    this.instancesDirty = true;
+    this.renderDirty = true;
+    this.overlayDirty = true;
   }
   presentClip(packet, nextPacket = null, fraction = 1, allowBlend = false) {
     this.presentTimeline(packet, nextPacket, fraction, allowBlend);
@@ -692,6 +846,7 @@ class TacticalView {
     this.input?.setBlocked(value);
   }
   stop() {
+    this._frameCallback = null;
     this.input?.setActive(false);
     this.firing.reset();
     if (this.firingMesh) {
@@ -725,7 +880,10 @@ class TacticalView {
       }
       return;
     }
-    const rows = new Map(this.rows.map((r) => [r[0], r]));
+    if (!this._rowsByTag) {
+      this._rowsByTag = new Map(this.rows.map((r) => [r[0], r]));
+    }
+    const rows = this._rowsByTag;
     const raw =
       rows.get(inspection?.selected_tag) ||
       (unit?.container_tag ? rows.get(unit.container_tag) : null);
@@ -791,11 +949,7 @@ class TacticalView {
       popup.hidden = true;
       return;
     }
-    const key = JSON.stringify([
-      packet.session_id,
-      inspection.selected_tag,
-      raw[0],
-    ]);
+    const key = `${packet.session_id}:${inspection.selected_tag}:${raw[0]}`;
     const held =
       !popup.hidden && this.popupPlacementKey === key && this.input.popupHeld;
     popup.hidden = false;
@@ -805,17 +959,24 @@ class TacticalView {
         340,
         popup.offsetHeight - detail.clientHeight + detail.scrollHeight,
       );
-      const c = this.canvas.getBoundingClientRect();
-      const obstacle = (id) => {
-        const r = $(id).getBoundingClientRect();
-        return {
-          x: r.left - c.left - 4,
-          y: r.top - c.top - 4,
-          width: r.width + 8,
-          height: r.height + 8,
+      if (this.obstaclesDirty || !this._cachedObstacles) {
+        const c = this.canvas.getBoundingClientRect();
+        const obstacle = (id) => {
+          const r = $(id).getBoundingClientRect();
+          return {
+            x: r.left - c.left - 4,
+            y: r.top - c.top - 4,
+            width: r.width + 8,
+            height: r.height + 8,
+          };
         };
-      };
-      const hud = obstacle('scene-hud');
+        const hud = obstacle('scene-hud');
+        this._cachedObstacles = {
+          all: [hud, obstacle('players'), obstacle('match-dock')],
+          hudOnly: [hud],
+        };
+        this.obstaclesDirty = false;
+      }
       // Measure without repeatedly expanding the scroll viewport; hold placement during touch/scroll.
       const place = (obstacles) =>
         popupRect(
@@ -829,8 +990,8 @@ class TacticalView {
         );
       // Prefer clear map; cover the side panels only when nothing else fits.
       const box =
-        place([hud, obstacle('players'), obstacle('match-dock')]) ||
-        place([hud]);
+        place(this._cachedObstacles.all) ||
+        place(this._cachedObstacles.hudOnly);
       if (box) {
         for (const [name, value] of Object.entries({
           left: `${box.x}px`,
@@ -911,7 +1072,24 @@ class TacticalView {
     width.value = outlineWidth(viewport.value.y / ratio / cells, ratio);
   }
   draw() {
-    if (!this.active || !this.next || !this.meshes) {
+    if (!this.active || !this.meshes) {
+      return;
+    }
+    const now = performance.now();
+    this._frameCallback?.(now);
+    if (!this.next) {
+      return;
+    }
+    const hasPulses = this.firing.pulses.size > 0;
+    const hasCloak = this.assets.hasAnimated();
+    if (
+      !this.instancesDirty &&
+      !this.renderDirty &&
+      !this.overlayDirty &&
+      !this.pendingHover &&
+      !hasPulses &&
+      !hasCloak
+    ) {
       return;
     }
     const a = this.previous;
@@ -927,178 +1105,194 @@ class TacticalView {
       b.game_loop - a.game_loop <= 64;
     const fraction = allow ? Math.max(0, Math.min(1, this.blendFraction)) : 1;
     this.presented = allow && fraction < 1 ? a : b;
-    this.rows = blendRows(a?.units || [], b.units, fraction, allow);
     const packet = this.presented;
-    const now = performance.now();
-    this.firing.update(packet, now, this.rangedTypes, this.players);
-    if (this.mapFrame !== packet.frame_id) {
-      this.mapFrame = packet.frame_id;
-      const fields = this.material.uniforms.showFog.value
-        ? ['visibility', 'creep']
-        : ['creep'];
-      for (const field of fields) {
-        const data = packet.maps[field];
-        if (this.appliedMaps?.[field] === data) {
+
+    const rebuildInstances = this.instancesDirty || hasPulses;
+    if (rebuildInstances) {
+      if (allow && fraction < 1) {
+        const prevUnits = a?.units || [];
+        if (this._blendA !== prevUnits || this._blendB !== b.units) {
+          this._blendA = prevUnits;
+          this._blendB = b.units;
+          this._blendPlan = prepareBlend(prevUnits, b.units);
+        }
+        this.rows = applyBlend(this._blendPlan, fraction);
+      } else {
+        this.rows = b.units;
+      }
+      this._rowsByTag = null;
+      this.firing.update(packet, now, this.rangedTypes, this.players);
+      if (this.mapFrame !== packet.frame_id) {
+        this.mapFrame = packet.frame_id;
+        const creepData = packet.creepData;
+        if (this.appliedCreep !== creepData) {
+          this.updateTexture('creep', creepData, 0);
+          this.appliedCreep = creepData;
+        }
+      }
+      if (this.coveredFrame !== packet.frame_id) {
+        this.coveredFrame = packet.frame_id;
+        this.coveredGeysers = coveredGeysers(
+          packet.units,
+          this.types,
+          this.players,
+        );
+      }
+      const counts = this.meshes.map(() => 0);
+      let bars = 0;
+      let markers = 0;
+      let pulses = 0;
+      this.ring.visible = false;
+      this.assets.begin();
+      const color = this._color;
+      const pulseColor = this._pulseColor;
+      const o = this.matrix;
+      for (const raw of this.rows) {
+        const row = this.presentationRow(raw);
+        const [tag, , owner, , , , radius, facing, , build, flags] = row;
+        if (this.coveredGeysers.has(tag)) {
           continue;
         }
-        this.updateTexture(field, data, field === 'visibility' ? 2 : 0);
-      }
-      this.appliedMaps = { ...packet.maps };
-    }
-    if (this.coveredFrame !== packet.frame_id) {
-      this.coveredFrame = packet.frame_id;
-      this.coveredGeysers = coveredGeysers(
-        packet.units,
-        this.types,
-        this.players,
-      );
-    }
-    const counts = this.meshes.map(() => 0);
-    let bars = 0;
-    let markers = 0;
-    let pulses = 0;
-    this.ring.visible = false;
-    this.assets.begin();
-    const color = this._color;
-    const pulseColor = this._pulseColor;
-    const o = this.matrix;
-    for (const raw of this.rows) {
-      const row = this.presentationRow(raw);
-      const [tag, , owner, , , , radius, facing, , build, flags] = row;
-      if (this.coveredGeysers.has(tag)) {
-        continue;
-      }
-      const isPlayer = this.players.has(owner);
-      const footprint = !(flags & (1 | 128))
-        ? this.footprints.get(row[1])
-        : null;
-      const kind = glyphKind(flags, isPlayer, footprint);
-      const pos = renderWorld(row, this.terrain, this.heightBytes);
-      const typeName = this.types.get(row[1])?.[1];
-      const model = this.assets.record(typeName, flags, footprint);
-      const size = this.rowScale(row, !!model);
-      const typeKey = this.typeKeys.get(row[1]);
-      color.set(
-        typeKey === 'labbot'
-          ? '#b9a16b'
-          : typeKey === 'cleaningbot'
-            ? '#c3c8cb'
-            : this.players.get(owner)?.color ||
-              (kind === 3 ? '#65bcea' : kind === 4 ? '#70b48d' : '#7a8790'),
-      );
-      if (build != null && build < 1) {
-        color.multiplyScalar(0.65);
-      }
-      let body;
-      if (model) {
-        const slope =
-          model.role === 'obstacle' && footprint
-            ? this.slope(row, footprint)
-            : null;
-        if (slope) {
-          // Reported centers can sit inside the ramp and bury part of the base.
-          pos[1] = this.terrain.height_offset + slope[2] + 0.06;
-        }
-        body = this.assets.add(
-          model,
-          row,
-          pos,
-          footprint,
-          color,
-          o,
-          size,
-          raw,
-          slope,
+        const isPlayer = this.players.has(owner);
+        const footprint = !(flags & (1 | 128))
+          ? this.footprints.get(row[1])
+          : null;
+        const kind = glyphKind(flags, isPlayer, footprint);
+        const pos = renderWorld(row, this.terrain, this.heightBytes);
+        const typeName = this.types.get(row[1])?.[1];
+        const model = this.assets.record(typeName, flags, footprint);
+        const size = this.rowScale(row, !!model);
+        const typeKey = this.typeKeys.get(row[1]);
+        color.set(
+          typeKey === 'labbot'
+            ? '#b9a16b'
+            : typeKey === 'cleaningbot'
+              ? '#c3c8cb'
+              : this.players.get(owner)?.color ||
+                (kind === 3 ? '#65bcea' : kind === 4 ? '#70b48d' : '#7a8790'),
         );
-      }
-      if (!model || burrowedModel(flags)) {
-        const mesh = this.meshes[kind];
-        const index = counts[kind]++;
-        const glyphSize = this.rowScale(row);
-        const glyphBody = glyphPresentation(row, kind, glyphSize);
-        if (!model) {
-          body = glyphBody;
+        if (build != null && build < 1) {
+          color.multiplyScalar(0.65);
         }
-        o.position.set(pos[0], pos[1] + glyphBody.center, pos[2]);
-        o.rotation.set(0, footprint ? footprint[4] : -facing, 0);
-        const divisor = kind === 6 || kind === 9 ? 1 : 2;
-        const grown = kind === 11 ? 0.45 + 0.55 * (build ?? 1) : 1;
-        o.scale.set(
-          (footprint ? footprint[2] / divisor : radius) * glyphSize * grown,
-          glyphBody.height,
-          (footprint ? footprint[3] / divisor : radius) * glyphSize * grown,
-        );
-        o.updateMatrix();
-        if (DECALS.has(kind)) {
-          const [east, north, lift] = groundTilt(
-            row,
-            this.terrain,
-            this.heightBytes,
-          );
-          const m = o.matrix.elements;
-          for (const column of [0, 4, 8]) {
-            m[column + 1] += east * m[column] - north * m[column + 2];
+        let body;
+        if (model) {
+          const slope =
+            model.role === 'obstacle' && footprint
+              ? this.slope(row, footprint)
+              : null;
+          if (slope) {
+            // Reported centers can sit inside the ramp and bury part of the base.
+            pos[1] = this.terrain.height_offset + slope[2] + 0.06;
           }
-          m[13] += lift;
+          body = this.assets.add(
+            model,
+            row,
+            pos,
+            footprint,
+            color,
+            o,
+            size,
+            raw,
+            slope,
+          );
         }
-        mesh.setMatrixAt(index, o.matrix);
-        mesh.tags[index] = raw;
-        if (kind === 8 || kind === 11) {
-          this.markerPick.setMatrixAt(markers, o.matrix);
-          this.markerPick.tags[markers++] = raw;
+        if (!model || burrowedModel(flags)) {
+          const index = counts[kind]++;
+          const mesh = this._ensureGlyphMesh(kind, index + 1);
+          const glyphSize = this.rowScale(row);
+          const glyphBody = glyphPresentation(row, kind, glyphSize);
+          if (!model) {
+            body = glyphBody;
+          }
+          o.position.set(pos[0], pos[1] + glyphBody.center, pos[2]);
+          o.rotation.set(0, footprint ? footprint[4] : -facing, 0);
+          const divisor = kind === 6 || kind === 9 ? 1 : 2;
+          const grown = kind === 11 ? 0.45 + 0.55 * (build ?? 1) : 1;
+          o.scale.set(
+            (footprint ? footprint[2] / divisor : radius) * glyphSize * grown,
+            glyphBody.height,
+            (footprint ? footprint[3] / divisor : radius) * glyphSize * grown,
+          );
+          o.updateMatrix();
+          if (DECALS.has(kind)) {
+            const [east, north, lift] = groundTilt(
+              row,
+              this.terrain,
+              this.heightBytes,
+            );
+            const m = o.matrix.elements;
+            for (const column of [0, 4, 8]) {
+              m[column + 1] += east * m[column] - north * m[column + 2];
+            }
+            m[13] += lift;
+          }
+          mesh.setMatrixAt(index, o.matrix);
+          mesh.tags[index] = raw;
+          if (kind === 8 || kind === 11) {
+            const pick = this._ensureMarkerPick(markers + 1);
+            pick.setMatrixAt(markers, o.matrix);
+            pick.tags[markers++] = raw;
+          }
+          mesh.setColorAt(index, color);
         }
-        mesh.setColorAt(index, color);
+        const pulse = this.firing.strength(tag, now);
+        if (pulse > 0) {
+          const extent =
+            Math.max(0.55, radius * size * 1.15) * (1 + 0.45 * (1 - pulse));
+          o.position.set(pos[0], pos[1] + body.center, pos[2]);
+          o.quaternion.copy(this.camera.quaternion);
+          o.scale.setScalar(extent);
+          o.updateMatrix();
+          const fmesh = this._ensureFiringMesh(pulses + 1);
+          fmesh.setMatrixAt(pulses, o.matrix);
+          fmesh.setColorAt(pulses++, pulseColor.setRGB(pulse, pulse, pulse));
+        }
+        if (
+          isPlayer &&
+          setHealthBar(
+            this._ensureBars(bars + 1),
+            bars,
+            row,
+            pos,
+            body.top,
+            size,
+            this.camera.quaternion,
+            o,
+          )
+        ) {
+          bars++;
+        }
+        if (tag === packet.state.inspection?.selected_tag) {
+          this.ring.visible = true;
+          this.ring.position.set(
+            pos[0],
+            pos[1] + (flags & 1 ? body.bottom : 0) + 0.08,
+            pos[2],
+          );
+          this.ring.scale.setScalar(radius * 1.5 * size);
+        }
       }
-      const pulse = this.firing.strength(tag, now);
-      if (pulse > 0) {
-        const extent =
-          Math.max(0.55, radius * size * 1.15) * (1 + 0.45 * (1 - pulse));
-        o.position.set(pos[0], pos[1] + body.center, pos[2]);
-        o.quaternion.copy(this.camera.quaternion);
-        o.scale.setScalar(extent);
-        o.updateMatrix();
-        this.firingMesh.setMatrixAt(pulses, o.matrix);
-        this.firingMesh.setColorAt(
-          pulses++,
-          pulseColor.setRGB(pulse, pulse, pulse),
-        );
-      }
-      if (
-        isPlayer &&
-        setHealthBar(
-          this.bars,
-          bars,
-          row,
-          pos,
-          body.top,
-          size,
-          this.camera.quaternion,
-          o,
-        )
-      ) {
-        bars++;
-      }
-      if (tag === packet.state.inspection?.selected_tag) {
-        this.ring.visible = true;
-        this.ring.position.set(
-          pos[0],
-          pos[1] + (flags & 1 ? body.bottom : 0) + 0.08,
-          pos[2],
-        );
-        this.ring.scale.setScalar(radius * 1.5 * size);
-      }
+      this.meshes.forEach((m, i) => {
+        finishInstances(m, counts[i]);
+      });
+      this.assets.finish();
+      finishInstances(this.markerPick, markers);
+      finishInstances(this.bars, bars);
+      finishInstances(this.firingMesh, pulses);
+      this.instancesDirty = false;
+      this.renderDirty = true;
     }
-    this.meshes.forEach((m, i) => {
-      finishInstances(m, counts[i]);
-    });
-    this.assets.finish();
-    this.assets.animate(now);
-    finishInstances(this.markerPick, markers);
-    finishInstances(this.bars, bars);
-    finishInstances(this.firingMesh, pulses);
-    this.controls.update();
-    this.updateView();
-    this.renderer.render(this.scene, this.camera);
+
+    const animateCloak = this.assets.hasAnimated();
+    if (this.renderDirty || animateCloak) {
+      if (animateCloak) {
+        this.assets.animate(now);
+      }
+      this.updateView();
+      this.renderer.render(this.scene, this.camera);
+      this.renderDirty = false;
+    }
+
     if (this.pendingHover) {
       const hoverEvent = this.pendingHover;
       this.pendingHover = null;
@@ -1126,7 +1320,10 @@ class TacticalView {
         new CustomEvent('scene-presented', { detail: packet.state }),
       );
     }
-    this.selectionOverlay(packet);
+    if (this.overlayDirty) {
+      this.selectionOverlay(packet);
+      this.overlayDirty = false;
+    }
   }
 }
 window.TacticalView = new TacticalView();

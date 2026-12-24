@@ -15,8 +15,7 @@ void main(){
 ground=vec3(position.x,-position.z,position.y);
 facing=normal; cellPosition=gridCell; }`;
 
-const fragmentShader = `uniform bool showFog;
-uniform sampler2D creepMap; uniform sampler2D visibilityMap;
+const fragmentShader = `uniform sampler2D creepMap;
 uniform sampler2D groundMap; uniform sampler2D shadeMap;
 uniform vec2 groundSize; uniform vec3 sunDirection; uniform float floorHeight;
 varying vec3 ground; varying vec3 facing; varying vec2 cellPosition;
@@ -74,7 +73,6 @@ float direct=min(getShadowMask(),mix(shade.r,1.,cliff));
 float light=mix(.50,.60,normal.y)+.50*sun*direct;
 light*=mix(1.,.55+.45*shade.r,1.-cliff);
 vec3 color=mix(base*light*1.12,vec3(.031,.055,.086),exterior);
-if(showFog){ float v=texture2D(visibilityMap,uv).r*255.; color*=v<.5?.15:(v<1.5?.42:1.); }
 gl_FragColor=vec4(color,1.); }`;
 
 export function terrainMaterial(textures, width, height, floorHeight) {
@@ -86,7 +84,6 @@ export function terrainMaterial(textures, width, height, floorHeight) {
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.lights,
       {
-        showFog: { value: false },
         floorHeight: { value: floorHeight },
         groundSize: { value: new THREE.Vector2(width, height) },
         sunDirection: {
@@ -98,7 +95,6 @@ export function terrainMaterial(textures, width, height, floorHeight) {
   // Assigned after the merge, which would otherwise clone the live textures.
   for (const [name, texture] of Object.entries({
     creepMap: textures.creep,
-    visibilityMap: textures.visibility,
     groundMap: textures.ground,
     shadeMap: textures.shade,
   })) {

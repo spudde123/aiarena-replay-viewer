@@ -2,6 +2,7 @@
 (() => {
   const $ = (selector) => document.querySelector(selector);
   const cache = new Map();
+  const refCache = new Map();
   const number = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
   const fmt = (value) =>
     value === null || value === undefined ? '—' : number.format(value);
@@ -48,6 +49,20 @@
       return;
     }
     cache.set(key, signature);
+    render();
+  }
+  function changedActivity(key, headerKey, listRef, render) {
+    const prev = refCache.get(key);
+    if (prev && prev.headerKey === headerKey && prev.listRef === listRef) {
+      return;
+    }
+    const sig = `${headerKey}|${JSON.stringify(listRef)}`;
+    if (prev && prev.sig === sig) {
+      prev.headerKey = headerKey;
+      prev.listRef = listRef;
+      return;
+    }
+    refCache.set(key, { headerKey, listRef, sig });
     render();
   }
   function table(headers, rows) {
@@ -632,40 +647,49 @@
     }
   }
   $('#inventory-filter').onchange = () => inventory(latestActivityData);
+  let replayHeaderKey = '';
   function render(state) {
     const replay = state.replay;
     const panels = state.panels;
-    if (replay) {
-      $('#map-title').textContent = replay.map_name || 'SC2 replay';
-      $('#replay-description').textContent = replay.participants
-        .map((p) => `${p.name} · ${p.race}`)
-        .join('  vs  ');
-      $('#duration').textContent = replay.duration_loops
-        ? time(replay.duration_loops)
-        : '—';
-      $('#info-duration').textContent = replay.duration_loops
-        ? time(replay.duration_loops)
-        : '—';
-      $('#build-label').textContent = String(replay.build || '—');
-      $('#replay-file').textContent = replay.filename;
-      document.title = `${replay.map_name || 'SC2 Replay'} · Remote viewer`;
-    } else {
-      document.title = 'SC2 Replay';
-      $('#map-title').textContent = 'SC2 replay';
-      $('#replay-description').textContent = 'Replay details unavailable.';
-      $('#duration').textContent = '—';
-      $('#info-duration').textContent = '—';
-      $('#build-label').textContent = '—';
-      $('#replay-file').textContent = '—';
-    }
-    $('#source-label').textContent = window.ClipPlayer
+    const sourceLabel = window.ClipPlayer
       ? 'Saved clip'
       : state.source === 'demo'
         ? 'Demo mode'
         : 'SC2 replay';
-    $('#panel-timing').textContent = panels
-      ? `Latest capture · loop ${panels.game_loop.toLocaleString('en')}`
-      : 'No tracker data in synthetic demo';
+    const nextHeaderKey = JSON.stringify([replay, sourceLabel]);
+    if (nextHeaderKey !== replayHeaderKey) {
+      replayHeaderKey = nextHeaderKey;
+      if (replay) {
+        $('#map-title').textContent = replay.map_name || 'SC2 replay';
+        $('#replay-description').textContent = replay.participants
+          .map((p) => `${p.name} · ${p.race}`)
+          .join('  vs  ');
+        $('#duration').textContent = replay.duration_loops
+          ? time(replay.duration_loops)
+          : '—';
+        $('#info-duration').textContent = replay.duration_loops
+          ? time(replay.duration_loops)
+          : '—';
+        $('#build-label').textContent = String(replay.build || '—');
+        $('#replay-file').textContent = replay.filename;
+        document.title = `${replay.map_name || 'SC2 Replay'} · Remote viewer`;
+      } else {
+        document.title = 'SC2 Replay';
+        $('#map-title').textContent = 'SC2 replay';
+        $('#replay-description').textContent = 'Replay details unavailable.';
+        $('#duration').textContent = '—';
+        $('#info-duration').textContent = '—';
+        $('#build-label').textContent = '—';
+        $('#replay-file').textContent = '—';
+      }
+      $('#source-label').textContent = sourceLabel;
+    }
+    text(
+      $('#panel-timing'),
+      panels
+        ? `Latest capture · loop ${panels.game_loop.toLocaleString('en')}`
+        : 'No tracker data in synthetic demo',
+    );
     players(panels?.players);
     // Update samples only when values change; don't repeatedly rebuild chat or
     // loss lists while the user is reading/selecting text in those panels.
@@ -691,10 +715,13 @@
     const activity = panels?.activity;
     const knownJobs =
       activity?.production.reduce((n, group) => n + group.count, 0) || 0;
-    $('#production-count').textContent = activity?.available
-      ? `${knownJobs}${activity.omitted_production || activity.unresolved_orders ? '+' : ''}`
-      : '—';
-    const activityKey = [
+    text(
+      $('#production-count'),
+      activity?.available
+        ? `${knownJobs}${activity.omitted_production || activity.unresolved_orders ? '+' : ''}`
+        : '—',
+    );
+    const activityKey = JSON.stringify([
       state.session_id,
       panels?.players.map((p) => [p.id, p.name, p.color]),
       activity?.available,
@@ -702,13 +729,14 @@
       activity?.omitted_production,
       activity?.omitted_inventory,
       activity?.unresolved_orders,
-    ];
-    changed('production', [activityKey, activity?.production], () =>
+    ]);
+    changedActivity('production', activityKey, activity?.production, () =>
       production(panels, state.session_id),
     );
-    changed(
+    changedActivity(
       'inventory',
-      [activityKey, activity?.inventory, $('#inventory-filter').value],
+      `${activityKey}|${$('#inventory-filter').value}`,
+      activity?.inventory,
       () => inventory(panels),
     );
     latestDockState = state;
@@ -822,7 +850,7 @@
     }
     const { panels, session_id: sessionId } = latestDockState;
     const activity = panels?.activity;
-    const key = [
+    const key = JSON.stringify([
       sessionId,
       panels?.players.map((p) => [p.id, p.name, p.color]),
       activity?.available,
@@ -830,13 +858,13 @@
       activity?.omitted_production,
       activity?.omitted_inventory,
       activity?.unresolved_orders,
-    ];
+    ]);
     if (dockMode === 'production') {
-      changed('dock-production', [key, activity?.production], () =>
+      changedActivity('dock-production', key, activity?.production, () =>
         production(panels, sessionId, $('#dock-production')),
       );
     } else {
-      changed('dock-inventory', [key, activity?.inventory], () =>
+      changedActivity('dock-inventory', key, activity?.inventory, () =>
         dockInventory(panels, sessionId),
       );
     }
@@ -848,6 +876,7 @@
         document.fullscreenElement === $('#stage'));
     $('#match-dock').hidden = !dockVisible;
     renderDock();
+    window.TacticalView?.invalidateLayout?.();
   }
   for (const mode of ['production', 'inventory']) {
     $(`#dock-show-${mode}`).onclick = () => {
@@ -877,6 +906,7 @@
     $('#dock-toggle').setAttribute('aria-expanded', String(!dockCollapsed));
     $('#dock-toggle').textContent = dockCollapsed ? 'Show' : 'Hide';
     renderDock();
+    window.TacticalView?.invalidateLayout?.();
   };
   wide.addEventListener('change', layout);
   window.ReplayPanels = { render, time, layout };

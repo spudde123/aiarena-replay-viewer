@@ -505,6 +505,7 @@ export class StylizedAssets {
   }
   begin() {
     this.used = 0;
+    this.animatedCount = 0;
     for (const group of this.groups.values()) {
       group.used = 0;
     }
@@ -602,7 +603,13 @@ export class StylizedAssets {
     group.mesh.setColorAt(index, color);
     group.mesh.tags[index] = sourceRow;
     this.used++;
+    if (style === 'cloaked' || style === 'detected') {
+      this.animatedCount++;
+    }
     return body;
+  }
+  hasAnimated() {
+    return this.animatedCount > 0;
   }
   finish() {
     for (const group of this.groups.values()) {
