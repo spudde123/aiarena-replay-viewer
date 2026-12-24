@@ -1,12 +1,13 @@
 import json
 
+from _decoders import decode_compact_detail
 from s2clientprotocol import common_pb2 as common
 from s2clientprotocol import data_pb2 as data
 from s2clientprotocol import raw_pb2 as raw
 from s2clientprotocol import sc2api_pb2 as pb
 
 from sc2_remote_viewer.production import Catalog
-from sc2_remote_viewer.timeline import decode_compact_detail, encode_compact_detail
+from sc2_remote_viewer.timeline import encode_compact_detail
 from sc2_remote_viewer.units import MAX_ORDERS, MAX_PASSENGERS, capture_units
 
 

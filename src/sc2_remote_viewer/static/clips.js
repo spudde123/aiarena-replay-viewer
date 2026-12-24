@@ -85,6 +85,10 @@
     return;
   }
   let data;
+  let frames = [];
+  let replayMeta = null;
+  let typeNames = new Map();
+  let isV2 = false;
   let index = 0;
   let selected = null;
   let paused = true;
@@ -93,32 +97,108 @@
   let elapsed = 0;
   let previousTime;
   let presentedKey;
+  let rafId = null;
+  let stopped = false;
   const $ = (id) => document.getElementById(id);
-  function present(forceSnap = false) {
-    const frame = data.frames[index];
-    const unit = frame.details.find((u) => u.tag === selected);
-    const inspection = {
-      ...frame.state.inspection,
-      selected_tag: selected,
-      unit: unit || null,
-    };
-    if (inspection.status !== 'unavailable') {
-      inspection.status = selected
-        ? unit
-          ? 'reported'
-          : 'not_reported'
-        : 'none';
-      inspection.error =
-        selected && !unit ? 'Not reported in this captured observation' : null;
+  function buildFrameState(frame) {
+    if (!isV2) {
+      const unit = frame.details.find((u) => u.tag === selected);
+      const inspection = {
+        ...frame.state.inspection,
+        selected_tag: selected,
+        unit: unit || null,
+      };
+      if (inspection.status !== 'unavailable') {
+        inspection.status = selected
+          ? unit
+            ? 'reported'
+            : 'not_reported'
+          : 'none';
+        inspection.error =
+          selected && !unit
+            ? 'Not reported in this captured observation'
+            : null;
+      }
+      return {
+        ...frame.state,
+        state: paused ? 'paused' : 'running',
+        paused,
+        speed,
+        inspection,
+      };
     }
-    const state = {
-      ...frame.state,
+    const decoder = window.TimelineDecoder;
+    const rawUnit = selected ? frame.detailsByTag.get(selected) || null : null;
+    const unit = rawUnit
+      ? decoder.expandDetail(
+          rawUnit,
+          frame.unitsByTag?.get(selected) || null,
+          typeNames,
+        )
+      : null;
+    const inspection = {
+      selected_tag: selected,
+      game_loop: frame.game_loop,
+      frame_id: frame.frame_id,
+      timing: 'capture_boundary',
+      omitted_units: frame.omitted_details,
+      status: !frame.details_available
+        ? 'unavailable'
+        : selected
+          ? unit
+            ? 'reported'
+            : 'not_reported'
+          : 'none',
+      unit,
+      error: !frame.details_available
+        ? frame.details_error
+        : selected && !unit
+          ? 'Not reported in this captured observation'
+          : null,
+    };
+    const panels = decoder.evaluateReplay(
+      data.replay,
+      frame.game_loop,
+      frame.frame_id,
+      frame.activity,
+    );
+    return {
+      session_id: data.timeline_id || 'clip',
       state: paused ? 'paused' : 'running',
       paused,
       speed,
+      source: data.source || 'sc2',
+      scene_available: true,
+      frame_id: frame.frame_id,
+      game_loop: frame.game_loop,
+      replay: replayMeta,
+      panels,
       inspection,
     };
-    const key = JSON.stringify([index, selected, paused, speed]);
+  }
+  function makePacket(frame, state) {
+    if (!isV2) {
+      return { ...frame, sequence, state };
+    }
+    return {
+      type: 'scene',
+      sequence,
+      session_id: data.timeline_id || 'clip',
+      frame_id: frame.frame_id,
+      game_loop: frame.game_loop,
+      units: frame.units,
+      omitted_units: frame.omitted_units,
+      creep: frame.creep,
+      creep_available: frame.creep_available,
+      visibility: null,
+      visibility_available: false,
+      state,
+    };
+  }
+  function present(forceSnap = false) {
+    const frame = frames[index];
+    const state = buildFrameState(frame);
+    const key = `${index}:${selected || ''}:${paused}:${speed}`;
     const stateChanged = key !== presentedKey;
     if (stateChanged) {
       presentedKey = key;
@@ -127,30 +207,22 @@
     let nextPacket = null;
     let fraction = 1;
     let allowBlend = false;
-    if (!forceSnap && !paused && index + 1 < data.frames.length) {
-      const nextFrame = data.frames[index + 1];
+    if (!forceSnap && !paused && index + 1 < frames.length) {
+      const nextFrame = frames[index + 1];
       const span = nextFrame.game_loop - frame.game_loop;
       if (span > 0) {
-        const playheadLoop = data.frames[0].game_loop + elapsed * 22.4;
+        const playheadLoop = frames[0].game_loop + elapsed * 22.4;
         fraction = Math.max(
           0,
           Math.min(1, (playheadLoop - frame.game_loop) / span),
         );
-        nextPacket = {
-          ...nextFrame,
-          sequence,
-          state,
-        };
+        nextPacket = makePacket(nextFrame, state);
         allowBlend = true;
       }
     }
     if (stateChanged || allowBlend) {
       window.TacticalView.presentClip(
-        {
-          ...frame,
-          sequence,
-          state,
-        },
+        makePacket(frame, state),
         nextPacket,
         fraction,
         allowBlend,
@@ -160,8 +232,24 @@
     $('clip-timing').textContent =
       `${elapsed.toFixed(1)} / ${data.duration.toFixed(1)}s`;
   }
+  function findFrameIndex(seconds) {
+    const targetLoop = frames[0].game_loop + seconds * 22.4;
+    let lo = 0;
+    let hi = frames.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (frames[mid].game_loop <= targetLoop) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return Math.max(0, Math.min(frames.length - 1, lo - 1));
+  }
   window.ClipPlayer = {
     async start() {
+      this.stop();
+      stopped = false;
       $('step').title = 'Advance to the next saved capture';
       $('clip-tools').hidden = true;
       $('clip-playback').hidden = false;
@@ -173,42 +261,59 @@
         throw new Error(await response.text());
       }
       data = await response.json();
-      if (data.version !== 1 || !data.frames?.length) {
-        throw new Error('Unsupported clip format');
-      }
-      // Materialize changing grids once so backwards scrubbing cannot retain future maps.
-      const maps = { visibility: null, creep: null };
-      for (const frame of data.frames) {
-        for (const name of ['visibility', 'creep']) {
-          if (frame[name]) {
-            maps[name] = frame[name];
-          } else if (frame[`${name}_available`] === false) {
-            maps[name] = null;
+      if (data.version === 2 && data.chunk?.frames?.length) {
+        isV2 = true;
+        typeNames = new Map(
+          (data.terrain?.types || []).map((t) => [t[0], t[1]]),
+        );
+        const rep = data.replay;
+        replayMeta = rep
+          ? {
+              filename: rep.filename,
+              map_name: rep.map_name,
+              build: rep.build,
+              duration_loops: rep.duration_loops || 0,
+              participants: rep.participants || [],
+            }
+          : null;
+        frames = window.TimelineDecoder.decodeChunk(data.chunk).frames;
+      } else if (data.version === 1 && data.frames?.length) {
+        isV2 = false;
+        frames = data.frames;
+        // Materialize changing grids once so backwards scrubbing cannot retain future maps.
+        const maps = { visibility: null, creep: null };
+        for (const frame of frames) {
+          for (const name of ['visibility', 'creep']) {
+            if (frame[name]) {
+              maps[name] = frame[name];
+            } else if (frame[`${name}_available`] === false) {
+              maps[name] = null;
+            }
+            frame[name] = maps[name];
           }
-          frame[name] = maps[name];
         }
+      } else {
+        throw new Error('Unsupported clip format');
       }
       $('clip-position').max = String(data.duration);
       $('clip-position').oninput = (event) => {
         elapsed = Number(event.target.value);
-        index = 0;
-        while (
-          index + 1 < data.frames.length &&
-          (data.frames[index + 1].game_loop - data.frames[0].game_loop) /
-            22.4 <=
-            elapsed
-        ) {
-          index++;
-        }
+        index = findFrameIndex(elapsed);
         present(true);
       };
       await window.TacticalView.startClip(data.terrain, data.camera);
+      if (stopped) {
+        return;
+      }
       $('scene-empty').hidden = true;
       $('connection').textContent = 'Saved clip';
       $('connection-dot').dataset.state = 'connected';
       $('command-status').textContent = '';
       present(true);
       function tick(now) {
+        if (stopped) {
+          return;
+        }
         if (previousTime !== undefined && !paused) {
           elapsed += Math.min(0.25, (now - previousTime) / 1000) * speed;
           if (elapsed >= data.duration) {
@@ -221,9 +326,8 @@
             }
           }
           while (
-            index + 1 < data.frames.length &&
-            (data.frames[index + 1].game_loop - data.frames[0].game_loop) /
-              22.4 <=
+            index + 1 < frames.length &&
+            (frames[index + 1].game_loop - frames[0].game_loop) / 22.4 <=
               elapsed
           ) {
             index++;
@@ -231,9 +335,17 @@
           present();
         }
         previousTime = now;
-        requestAnimationFrame(tick);
+        rafId = requestAnimationFrame(tick);
       }
-      requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
+    },
+    stop() {
+      stopped = true;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      previousTime = undefined;
     },
     command(type, values) {
       if (!data) {
@@ -254,37 +366,48 @@
       }
       if (type === 'step') {
         paused = true;
-        index = Math.min(index + 1, data.frames.length - 1);
-        elapsed =
-          (data.frames[index].game_loop - data.frames[0].game_loop) / 22.4;
+        index = Math.min(index + 1, frames.length - 1);
+        elapsed = (frames[index].game_loop - frames[0].game_loop) / 22.4;
       }
       if (type === 'step_back') {
         paused = true;
         index = Math.max(0, index - 1);
-        elapsed =
-          (data.frames[index].game_loop - data.frames[0].game_loop) / 22.4;
+        elapsed = (frames[index].game_loop - frames[0].game_loop) / 22.4;
       }
       if (type === 'skip') {
         elapsed = Math.max(
           0,
           Math.min(data.duration, elapsed + (values.seconds || 0)),
         );
-        index = 0;
-        while (
-          index + 1 < data.frames.length &&
-          (data.frames[index + 1].game_loop - data.frames[0].game_loop) /
-            22.4 <=
-            elapsed
-        ) {
-          index++;
-        }
+        index = findFrameIndex(elapsed);
       }
       present(
         paused || type === 'step' || type === 'step_back' || type === 'skip',
       );
     },
     roster(query) {
-      const frame = data.frames[index];
+      const frame = frames[index];
+      if (isV2) {
+        return window.TimelineDecoder.filterRoster(
+          frame,
+          data.timeline_id || 'clip',
+          query,
+          typeNames,
+        );
+      }
+      if (window.TimelineDecoder?.filterRoster) {
+        const adapted = {
+          ...frame,
+          details_available: frame.state.inspection.status !== 'unavailable',
+          details_error: frame.state.inspection.error,
+          omitted_details: frame.state.inspection.omitted_units,
+        };
+        return window.TimelineDecoder.filterRoster(
+          adapted,
+          frame.session_id,
+          query,
+        );
+      }
       const normalize = (s) => s.toLowerCase().replace(/[\s_-]+/g, '');
       const rawSearch = normalize(query.get('search') || '');
       const exactTag = /^#[0-9]+$/.test(rawSearch) ? rawSearch.slice(1) : null;

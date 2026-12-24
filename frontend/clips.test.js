@@ -7,6 +7,10 @@ const source = readFileSync(
   new URL('../src/sc2_remote_viewer/static/clips.js', import.meta.url),
   'utf8',
 );
+const timelineSource = readFileSync(
+  new URL('../src/sc2_remote_viewer/static/timeline.js', import.meta.url),
+  'utf8',
+);
 function player() {
   const elements = new Map();
   const packets = [];
@@ -157,6 +161,131 @@ test('clip play, speed, end and looping controls only affect local playback', as
   }
   assert.equal(p.packets.at(-1).state.paused, false);
   assert.equal(p.requests.length, 1);
+});
+
+test('v2 compact clip decodes chunks, evaluates panels, and inspects exact tags', async () => {
+  const elements = new Map();
+  const packets = [];
+  const element = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        value: '0',
+        hidden: false,
+        checked: true,
+        dataset: {},
+      });
+    }
+    return elements.get(id);
+  };
+  const v2Clip = {
+    version: 2,
+    timeline_id: 'a100_s8_p0',
+    source: 'sc2',
+    duration: 24 / 22.4,
+    terrain: { types: [[48, 'Marine', false]] },
+    replay: {
+      filename: 'test.SC2Replay',
+      map_name: 'TestMap',
+      build: 75689,
+      duration_loops: 1000,
+      participants: [
+        { id: 1, name: 'Alpha', race: 'Terran', color: '#72a9ff' },
+      ],
+      tracker_available: true,
+      deaths_available: true,
+      timelines: { 1: [{ sample_loop: 0, minerals: 50, vespene: 0 }] },
+      deaths: [],
+      chat: [],
+    },
+    chunk: {
+      version: 1,
+      details_format: 'compact-v1',
+      index: 0,
+      start_loop: 0,
+      end_loop: 24,
+      frames: [
+        {
+          frame_id: 1,
+          game_loop: 0,
+          omitted_units: 0,
+          creep_available: false,
+          creep: null,
+          activity: null,
+          details_available: true,
+          details_error: null,
+          omitted_details: 0,
+          units: [
+            ['9007199254740993', 48, 1, 10, 20, 8, 0.5, 0, 1, 1, 0, null],
+          ],
+          details: [
+            ['9007199254740993', 1, 48, null, [45, 45, 0, 0, 0, 0], 1, 256],
+          ],
+        },
+        {
+          frame_id: 2,
+          game_loop: 24,
+          omitted_units: 0,
+          creep_available: false,
+          creep: null,
+          activity_unchanged: true,
+          details_available: true,
+          details_error: null,
+          omitted_details: 0,
+          units_delta: {
+            set: [
+              ['9007199254740993', 48, 1, 12, 20, 8, 0.5, 0, 1, 1, 0, null],
+            ],
+            del: [],
+          },
+          details_delta: { set: [], del: [] },
+        },
+      ],
+    },
+  };
+  const context = vm.createContext({
+    window: {
+      addEventListener() {},
+      TacticalView: {
+        async startClip() {},
+        presentClip(packet) {
+          packets.push(packet);
+        },
+      },
+    },
+    document: {
+      getElementById: (id) => (id === 'your-clips' ? null : element(id)),
+      querySelector: element,
+    },
+    location: { pathname: '/clips/abcdefghijklmnopqrstuvwx', assign() {} },
+    localStorage: { getItem: () => '[]', setItem() {} },
+    fetch: async () => ({ ok: true, json: async () => v2Clip }),
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    URLSearchParams,
+    AbortSignal,
+  });
+  vm.runInContext(timelineSource, context);
+  vm.runInContext(source, context);
+  await context.window.ClipPlayer.start();
+  context.window.ClipPlayer.command('select', { tag: '9007199254740993' });
+  const first = packets.at(-1);
+  assert.equal(first.state.inspection.unit.name, 'Marine');
+  assert.deepEqual(
+    { ...first.state.inspection.unit.position },
+    { x: 10, y: 20, z: 8 },
+  );
+  assert.equal(first.state.panels.players[0].stats.minerals, 50);
+  context.window.ClipPlayer.command('step', {});
+  const second = packets.at(-1);
+  assert.deepEqual(
+    { ...second.state.inspection.unit.position },
+    { x: 12, y: 20, z: 8 },
+  );
+  const roster = context.window.ClipPlayer.roster(
+    new URLSearchParams({ search: '#9007199254740993' }),
+  );
+  assert.equal(roster.total, 1);
+  assert.equal(roster.items[0].name, 'Marine');
 });
 
 test('browser creation history deduplicates and never stores clip payloads', () => {

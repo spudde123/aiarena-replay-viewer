@@ -234,5 +234,7 @@ Grids are `{width,height,encoding,origin:"bottom_left",data}` with
   `details` locally (supporting name search and exact `#tag`).
 - `POST /clips` accepts `{"timeline_id","frame_id","seconds","camera"}` with
   `seconds` in `10, 15, 30`, slicing the baked chunks off the event loop and
-  saving a self-contained version-1 gzip clip under `<data-dir>/clips/` (newest
-  50 retained) with a `.metadata.json` sidecar for link previews.
+  saving a self-contained version-2 compact gzip clip (one `compact-v1` chunk +
+  trimmed replay tracker export; legacy version-1 clips remain readable) under
+  `<data-dir>/clips/` (newest 50 retained) with a `.metadata.json` sidecar for
+  link previews.

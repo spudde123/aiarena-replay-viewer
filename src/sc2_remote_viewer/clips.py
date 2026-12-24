@@ -118,8 +118,12 @@ class ClipStore:
 
     @staticmethod
     def _sharing_metadata(package):
-        frames = package["frames"]
-        replay = frames[0]["state"].get("replay") or {}
+        if package.get("version") == 2:
+            frames = package["chunk"]["frames"]
+            replay = package.get("replay") or {}
+        else:
+            frames = package["frames"]
+            replay = frames[0]["state"].get("replay") or {}
         names = [
             p.get("name") or "Unknown player" for p in replay.get("participants", [])
         ]

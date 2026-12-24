@@ -5,6 +5,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from _decoders import decode_chunk_frames
 from aiohttp.test_utils import TestClient, TestServer
 from s2clientprotocol import common_pb2 as common
 from s2clientprotocol import data_pb2 as data
@@ -18,7 +19,7 @@ from sc2_remote_viewer.production import Catalog, Product
 from sc2_remote_viewer.sc2_adapter import SC2Adapter
 from sc2_remote_viewer.scene import capture_scene, capture_terrain, grid
 from sc2_remote_viewer.server import create_app
-from sc2_remote_viewer.timeline import TimelineStore, decode_chunk_frames
+from sc2_remote_viewer.timeline import TimelineStore
 from sc2_remote_viewer.units import capture_units
 
 

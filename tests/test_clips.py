@@ -77,7 +77,8 @@ async def test_clip_http_creation_persistence_and_independent_reading(tmp_path):
         clip = await response.json()
         assert (await http.get(clip["url"])).status == 200
         data = await (await http.get(clip["url"] + "/data")).json()
-        assert data["frames"][-1]["frame_id"] == body["frame_id"]
+        assert data["version"] == 2
+        assert data["chunk"]["frames"][-1]["frame_id"] == body["frame_id"]
         assert (await http.get("/clips")).status == 404
         assert (await http.get("/clips/" + "x" * 24)).status == 404
     # A fresh application serves clips independently of the original timeline.

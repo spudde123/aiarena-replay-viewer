@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+from _decoders import replay_panels_at
+
 from sc2_remote_viewer.replay_data import (
     Chat,
     Death,
@@ -14,7 +16,6 @@ from sc2_remote_viewer.replay_data import (
     read_mpq_file,
     resource_losses,
 )
-from sc2_remote_viewer.timeline import replay_panels_at
 
 
 def event(kind, loop=0, **values):

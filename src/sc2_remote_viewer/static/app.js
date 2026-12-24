@@ -755,5 +755,6 @@ enter();
 window.addEventListener('pagehide', () => {
   remoteSeek?.abort();
   timelinePlayer?.stop();
+  clipPlayer?.stop?.();
   window.TacticalView?.stop();
 });

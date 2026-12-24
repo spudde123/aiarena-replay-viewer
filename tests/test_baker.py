@@ -93,7 +93,7 @@ def test_populate_demo_timeline_creates_multi_chunk_timeline():
     assert meta["status"] == "ready"
     assert len(meta["chunks"]) >= 4
     clip = store.slice_clip("demo", meta["frame_count"] - 2, 10, None)
-    assert clip["version"] == 1
+    assert clip["version"] == 2
     assert 9 <= clip["duration"] <= 10.5
 
 

@@ -3,6 +3,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
+from _decoders import decode_chunk_frames, decode_compact_detail
 
 from sc2_remote_viewer.demo import DEMO_REPLAY, demo_sample, demo_terrain
 from sc2_remote_viewer.scene import Grid
@@ -10,7 +11,6 @@ from sc2_remote_viewer.timeline import (
     ChunkBuilder,
     TimelineStore,
     arena_timeline_id,
-    decode_chunk_frames,
     local_timeline_id,
 )
 
@@ -111,10 +111,11 @@ def test_timeline_store_disk_persistence_recovery_lru_and_clip_slicing(tmp_path)
 
     # Slice a 10s clip from the cached timeline
     clip = restarted.slice_clip(first["timeline_id"], 25, 10, None)
-    assert clip["version"] == 1
-    assert clip["frames"][-1]["frame_id"] == 25
+    assert clip["version"] == 2
+    decoded_clip = decode_chunk_frames(clip["chunk"])
+    assert decoded_clip[-1]["frame_id"] == 25
     assert 8 <= clip["duration"] <= 10.5
-    assert clip["frames"][0]["details"][0]["tag"] == "9007199254740993"
+    assert decoded_clip[0]["details"][0]["tag"] == "9007199254740993"
 
     # LRU eviction under tight cache limit
     tiny = TimelineStore(tmp_path, cache_limit_bytes=first["size_bytes"] + 100)
@@ -154,7 +155,7 @@ def test_compact_detail_round_trip_and_zero_delta_on_movement():
     from sc2_remote_viewer.capture import Sample
     from sc2_remote_viewer.production import Product
     from sc2_remote_viewer.scene import Scene
-    from sc2_remote_viewer.timeline import decode_compact_detail, encode_compact_detail
+    from sc2_remote_viewer.timeline import encode_compact_detail
     from sc2_remote_viewer.units import Order, Position, Unit, UnitScene, Vitals
 
     marine = Product(48, "Marine", is_structure=False)

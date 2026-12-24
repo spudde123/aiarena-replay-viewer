@@ -32,6 +32,32 @@ def package(replay):
     }
 
 
+def v2_package(replay):
+    return {
+        "version": 2,
+        "created_at": 1,
+        "duration": 9.96,
+        "replay": replay,
+        "chunk": {
+            "frames": [
+                {"game_loop": 11469},
+                {"game_loop": 11692},
+            ],
+        },
+    }
+
+
+def test_v2_clip_sharing_metadata_matches_v1(tmp_path):
+    replay = {
+        "participants": [{"name": "Alpha"}, {"name": "Beta"}],
+        "map_name": "Stargazers",
+    }
+    store = ClipStore(tmp_path)
+    c1 = store.save(package(replay))
+    c2 = store.save(v2_package(replay))
+    assert store.sharing_metadata(c1["id"]) == store.sharing_metadata(c2["id"])
+
+
 async def test_clip_metadata_is_server_rendered_escaped_and_clip_specific(tmp_path):
     clip = ClipStore(tmp_path).save(
         package(
