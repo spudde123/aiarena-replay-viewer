@@ -481,8 +481,10 @@ async def test_baked_scene_timeline_serves_bootstrap_and_chunks(tmp_path):
     ) as http:
         boot = await (await http.get("/timelines/raw_test/bootstrap")).json()
         assert boot["terrain"]["session_id"] == "raw_test"
-        chunk = await (await http.get("/timelines/raw_test/chunks/0")).json()
-        frames = decode_chunk_frames(chunk)
+        chunk_res = await http.get("/timelines/raw_test/chunks/0")
+        assert chunk_res.status == 200
+        assert chunk_res.content_type == "application/octet-stream"
+        frames = decode_chunk_frames(await chunk_res.read())
         assert [f["game_loop"] for f in frames] == [0, 8, 16]
         assert frames[0]["units"][0][0] == str((1 << 53) + 1)
         assert frames[0]["details"][0]["tag"] == str((1 << 53) + 1)

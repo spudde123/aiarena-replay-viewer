@@ -166,6 +166,7 @@ export function createClipPlayer({
           rawUnit,
           frame.unitsByTag?.get(selected) || null,
           typeNames,
+          frame.unitsByTag || null,
         )
       : null;
     const inspection = {

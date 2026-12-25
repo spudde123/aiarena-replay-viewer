@@ -120,7 +120,7 @@ class BakeJob:
                             and builder.end_loop - builder.start_loop >= CHUNK_LOOPS
                         )
                     ):
-                        chunk = builder.finish(chunk_index)
+                        chunk = await asyncio.to_thread(builder.finish, chunk_index)
                         chunk_index += 1
                         if pending_write is not None:
                             await pending_write
@@ -138,7 +138,7 @@ class BakeJob:
                 if frame_id == 0:
                     raise RuntimeError("Replay ended without any tactical captures")
                 if len(builder):
-                    chunk = builder.finish(chunk_index)
+                    chunk = await asyncio.to_thread(builder.finish, chunk_index)
                     if pending_write is not None:
                         await pending_write
                     pending_write = asyncio.create_task(

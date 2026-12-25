@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   combatBounds,
+  decodeBinaryChunk,
   decodeChunk,
   evaluateReplay,
   expandDetail,
+  FROM_UNIT,
   filterRoster,
   TimelinePlayer,
 } from './ui/timeline.js';
@@ -541,4 +543,154 @@ test('TimelinePlayer.combatBounds loads its chunks without moving playback', asy
     [player.playheadLoop, player.currentChunkIndex, player.positionRequest],
     [0, 0, 0],
   );
+});
+
+test('expandDetail resolves FROM_UNIT order target_name and target_position from live unit row', () => {
+  const typeNames = new Map([
+    [48, 'Marine'],
+    [105, 'Zergling'],
+  ]);
+  const unitsByTag = new Map([
+    ['10', ['10', 48, 1, 10, 10, 8, 0.5, 0, 1, 1, 0, null]],
+    ['20', ['20', 105, 2, 22.5, 33.25, 9, 0.5, 0, 1, 1, 0, null]],
+  ]);
+  const item = [
+    '10',
+    1,
+    48,
+    null,
+    [45, 45, 0, 0, 0, 0],
+    1,
+    256,
+    0,
+    0,
+    null,
+    [[23, 'Attack', null, null, '20', FROM_UNIT, FROM_UNIT]],
+  ];
+  const expanded = expandDetail(
+    item,
+    unitsByTag.get('10'),
+    typeNames,
+    unitsByTag,
+  );
+  assert.equal(expanded.orders[0].target_name, 'Zergling');
+  assert.deepEqual(expanded.orders[0].target_position, {
+    x: 22.5,
+    y: 33.25,
+    z: 9,
+  });
+});
+
+test('decodeBinaryChunk validates headers and TimelinePlayer loads octet-stream chunks', async () => {
+  assert.throws(
+    () => decodeBinaryChunk(new Uint8Array([0, 1, 2, 3, 4, 5])),
+    /magic/,
+  );
+  const badVer = new Uint8Array([0x53, 0x43, 0x32, 0x43, 99, 0]);
+  assert.throws(() => decodeBinaryChunk(badVer), /version/);
+
+  // Static SC2C v2 payload generated from demo_sample(0) and demo_sample(8)
+  const rawBuf = Buffer.from(
+    'U0MyQwIAAAAQAhoNAQcKBgEoAgECAAAAAAAAAAEgAQAADQABAAIGQXR0YWNrBE1vdmUAAhcAABABAAKBgICAgICAEAICACQCEAQAAgAwAcC4AuDXAn70AwAIALYG6AcBaQLwpQOglgN+9AMACADoB+gHAAEAAZADAAIAsAEAAIAC2gqIoQLI3wIBsAEAAIAC2gq4kQK4kQIAAAECAAEBCAHg1APg1AMA',
+    'base64',
+  );
+  const ab = rawBuf.buffer.slice(
+    rawBuf.byteOffset,
+    rawBuf.byteOffset + rawBuf.byteLength,
+  );
+
+  const requestedUrls = [];
+  const player = new TimelinePlayer({
+    fetch: async (url) => {
+      requestedUrls.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: {
+          get: (k) => (k === 'content-type' ? 'application/octet-stream' : ''),
+        },
+        arrayBuffer: async () => ab,
+      };
+    },
+  });
+  player.timelineId = 'demo';
+  player.manifest = { version: 2 };
+  player.typeNames = new Map([
+    [48, 'Marine'],
+    [105, 'Zergling'],
+  ]);
+  const chunk = await player.loadChunk(0);
+  assert.deepEqual(requestedUrls, ['/timelines/demo/chunks/0?v=2']);
+  assert.equal(chunk.index, 0);
+  assert.equal(chunk.frames.length, 2);
+  assert.equal(chunk.frames[0].units[0][0], '9007199254740993');
+  assert.equal(chunk.frames[1].units[1][0], '9007199254740995');
+});
+
+function encodeUvarint(n) {
+  const out = [];
+  let v = n;
+  while (v >= 0x80) {
+    out.push((v & 0x7f) | 0x80);
+    v = Math.floor(v / 128);
+  }
+  out.push(v);
+  return out;
+}
+
+test('decodeBinaryChunk rejects corrupted huge counts and stream lengths without RangeError', () => {
+  const huge = encodeUvarint(2 ** 32);
+  // Header with numFrames = 2^32
+  const badFrames = new Uint8Array([
+    0x53,
+    0x43,
+    0x32,
+    0x43,
+    2,
+    0,
+    0,
+    0,
+    0, // index, start_loop, end_loop
+    ...huge,
+    26,
+    ...new Array(26).fill(0),
+  ]);
+  assert.throws(() => decodeBinaryChunk(badFrames), /Truncated/);
+
+  // Header with huge stream length
+  const badStreamLen = new Uint8Array([
+    0x53,
+    0x43,
+    0x32,
+    0x43,
+    2,
+    0,
+    0,
+    0,
+    0,
+    1,
+    26,
+    ...huge,
+    ...new Array(25).fill(0),
+  ]);
+  assert.throws(() => decodeBinaryChunk(badStreamLen), /stream lengths/);
+
+  // Valid header whose S0 string count = 2^32
+  const badStrCount = new Uint8Array([
+    0x53,
+    0x43,
+    0x32,
+    0x43,
+    2,
+    0,
+    0,
+    0,
+    0,
+    1,
+    26,
+    huge.length,
+    ...new Array(25).fill(0),
+    ...huge,
+  ]);
+  assert.throws(() => decodeBinaryChunk(badStrCount), /Truncated/);
 });

@@ -1,6 +1,9 @@
 /* Progressive chunked VOD timeline player with local scrubbing and ReplayData evaluation. */
 
+import { decodeBinaryChunk, FROM_UNIT } from './chunk-codec.js';
 import { normalize } from './format.js';
+
+export { decodeBinaryChunk, FROM_UNIT };
 
 const MAX_CACHED_CHUNKS = 8;
 const WINDOW_LOOPS = 336;
@@ -9,12 +12,33 @@ function triDecode(bits) {
   return bits === 0 ? null : bits === 2;
 }
 
-function decodeOrder(row) {
+function decodeOrder(row, typeNames = null, unitsByTag = null) {
   if (!Array.isArray(row)) {
     return row;
   }
   const prod = row[3] ?? null;
-  const tpos = row[6] ?? null;
+  const targetTag = row[4] ?? null;
+  const targetUnit =
+    targetTag !== null && unitsByTag ? unitsByTag.get(targetTag) || null : null;
+  const targetName =
+    row[5] === FROM_UNIT
+      ? targetUnit
+        ? (typeNames?.get(targetUnit[1]) ?? null)
+        : null
+      : (row[5] ?? null);
+  const tposRaw = row[6] ?? null;
+  const targetPosition =
+    tposRaw === FROM_UNIT
+      ? targetUnit
+        ? { x: targetUnit[3], y: targetUnit[4], z: targetUnit[5] }
+        : null
+      : tposRaw
+        ? {
+            x: tposRaw[0],
+            y: tposRaw[1],
+            z: tposRaw.length > 2 ? tposRaw[2] : null,
+          }
+        : null;
   return {
     ability_id: row[0],
     name: row[1],
@@ -22,11 +46,9 @@ function decodeOrder(row) {
     product: prod
       ? { id: prod[0], name: prod[1], kind: prod[2], is_structure: prod[3] }
       : null,
-    target_tag: row[4] ?? null,
-    target_name: row[5] ?? null,
-    target_position: tpos
-      ? { x: tpos[0], y: tpos[1], z: tpos.length > 2 ? tpos[2] : null }
-      : null,
+    target_tag: targetTag,
+    target_name: targetName,
+    target_position: targetPosition,
   };
 }
 
@@ -34,7 +56,7 @@ function detailTag(item) {
   return Array.isArray(item) ? item[0] : item.tag;
 }
 
-export function expandDetail(item, unitRow, typeNames) {
+export function expandDetail(item, unitRow, typeNames, unitsByTag = null) {
   if (!item || !Array.isArray(item)) {
     return item || null;
   }
@@ -81,7 +103,7 @@ export function expandDetail(item, unitRow, typeNames) {
       ? []
       : ordersRaw == null
         ? null
-        : ordersRaw.map(decodeOrder);
+        : ordersRaw.map((o) => decodeOrder(o, typeNames, unitsByTag));
   const omittedOrders = item[11] || 0;
   const passengers = item[12] ? [...item[12]] : [];
   const omittedPassengers = item[13] || 0;
@@ -768,8 +790,10 @@ export class TimelinePlayer {
       return this.loading.get(index);
     }
     const promise = (async () => {
+      const version = this.manifest?.version;
+      const query = version ? `?v=${encodeURIComponent(String(version))}` : '';
       const res = await this._fetch(
-        `/timelines/${encodeURIComponent(this.timelineId)}/chunks/${index}`,
+        `/timelines/${encodeURIComponent(this.timelineId)}/chunks/${index}${query}`,
         { signal: AbortSignal.timeout(20000) },
       );
       if (!res.ok) {
@@ -777,7 +801,13 @@ export class TimelinePlayer {
         err.status = res.status;
         throw err;
       }
-      const decoded = decodeChunk(await res.json());
+      const contentType = res.headers?.get?.('content-type') || '';
+      const decoded =
+        contentType.includes('octet-stream') ||
+        (typeof res.arrayBuffer === 'function' &&
+          typeof res.json !== 'function')
+          ? decodeBinaryChunk(await res.arrayBuffer())
+          : decodeChunk(await res.json());
       this.chunkBackoff.delete(index);
       this.chunks.set(index, decoded);
       while (this.chunks.size > MAX_CACHED_CHUNKS) {
@@ -838,6 +868,7 @@ export class TimelinePlayer {
           rawUnit,
           frame.unitsByTag?.get(this.selectedTag) || null,
           this.typeNames,
+          frame.unitsByTag || null,
         )
       : null;
     const inspection = {

@@ -19,7 +19,7 @@ concurrently.
 | `GET /status` | Current server mode, default timeline ID, and cached timeline summary |
 | `GET /timelines/<id>/manifest` | Current bake status (`starting\|baking\|ready\|error`), buffered loops, and chunk index |
 | `GET /timelines/<id>/bootstrap` | Immutable gzip JSON containing `terrain` and full `replay` tracker data |
-| `GET /timelines/<id>/chunks/<n>` | Immutable gzip JSON chunk (~15 game-seconds of keyframe + delta captures) |
+| `GET /timelines/<id>/chunks/<n>` | Immutable gzip binary chunk (`SC2C` v2, ~15 game-seconds of columnar delta captures) |
 | `POST /clips` | Slice a 10, 15, or 30s highlight clip from a baked timeline |
 | `GET /clips/<id>`, `/clips/<id>/data` | Standalone clip player page and its gzip package |
 
@@ -174,7 +174,7 @@ currently-baking matches in the persistent cache).
 
 `GET /timelines/<id>/bootstrap` returns gzip JSON:
 
-- `version`: `1`
+- `version`: `2`
 - `timeline_id`, `source` (`sc2|demo`), `step`
 - `terrain`: `session_id`, `heights`/`pathing`/`placement` (`u8-base64`),
   `playable` bounds, `types`, `footprints`, `ranged_types`, `perspective`,
@@ -185,16 +185,37 @@ currently-baking matches in the persistent cache).
 
 ## Chunk format & scene rows
 
-Each chunk (`GET /timelines/<id>/chunks/<n>`) spans ~15 game-seconds (336 loops)
-and is self-contained so seeking to any timestamp only fetches that chunk:
+Each timeline chunk (`GET /timelines/<id>/chunks/<n>`, stored on disk as
+`chunk-NNNN.bin.gz`) spans ~15 game-seconds (336 loops) and is self-contained
+so seeking to any timestamp only fetches that chunk. It is served with
+`Content-Type: application/octet-stream` and `Content-Encoding: gzip`
+(`SC2C` v2 binary columnar format, 100% lossless at 3-decimal / 4-decimal
+facing precision):
 
-- Frame `0` is a full keyframe: full `units` rows, `creep` (`u1-base64` 1-bit
-  MSB-first packed mask when available), `activity` (production/inventory), and
-  full `details` (compact `compact-v1` positional arrays with unit positions
-  deduplicated against `units` rows so moving units do not churn detail deltas).
-- Frames `1..k` store compact exact diffs against the preceding frame in the
-  chunk: `units_delta: {set, del}`, `details_delta: {set, del}`, `creep` only
-  when changed, and `activity_unchanged: true` when unchanged.
+- **Header:** magic `SC2C`, format version `2`, flags `0`, `chunk_index`,
+  `start_loop`, `end_loop`, `num_frames`, `num_streams` (`26`), and 26 varint
+  stream lengths followed by the concatenated streams.
+- **Tables (`S0..S3`):** chunk-local interned UTF-8 strings, products,
+  abilities, and delta-encoded uint64 unit tags (decoded via `BigInt` in JS so
+  tags above `2^53` stay exact decimal strings).
+- **Per-frame metadata (`S4`):** delta-encoded `frame_id` / `game_loop`,
+  availability/change flags, optional `details_error`, and omission counts.
+- **Units (`S5..S16`):** field-level columnar diffs (`u_del`, `u_add`,
+  `u_upd_id`, `u_upd_mask`, `u_dx`, `u_dy`, `u_dz`, `u_df`, `u_dhp`, `u_dbp`,
+  `u_dcd`, `u_other`) with 2nd-order velocity deltas for `x`/`y` and linear
+  signed deltas for `z`/facing/vitals/cooldowns.
+- **Details (`S17..S23`):** field-level diffs with `player_id`, `type_id`, and
+  `build_progress` synced from the live unit row when identical; inline
+  order encoding (`S22`) keeps identical group orders contiguous for gzip and
+  omits duplicate `target_name` / `target_position` when synced to a visible
+  target unit.
+- **Activity (`S24`):** compact binary production/inventory deltas (emitted
+  only when changed, with full reset on availability transitions).
+- **Creep (`S25`):** MSB-first 1-bit packed mask on first/changed appearance,
+  with XOR byte diffs against the previous frame's mask thereafter.
+
+Saved clips (`version: 2`) continue to embed a single `compact-v1` JSON chunk
+sliced from the decoded binary timeline chunks.
 
 Unit rows have 12 elements:
 
@@ -234,7 +255,7 @@ Grids are `{width,height,encoding,origin:"bottom_left",data}` with
   `details` locally (supporting name search and exact `#tag`).
 - `POST /clips` accepts `{"timeline_id","frame_id","seconds","camera"}` with
   `seconds` in `10, 15, 30`, slicing the baked chunks off the event loop and
-  saving a self-contained version-2 compact gzip clip (one `compact-v1` chunk +
-  trimmed replay tracker export; legacy version-1 clips remain readable) under
-  `<data-dir>/clips/` (newest 50 retained) with a `.metadata.json` sidecar for
-  link previews.
+  saving a self-contained version-2 compact gzip clip (one `compact-v1` JSON
+  chunk sliced from the binary timeline chunks + trimmed replay tracker export;
+  legacy version-1 clips remain readable) under `<data-dir>/clips/` (newest 50
+  retained) with a `.metadata.json` sidecar for link previews.

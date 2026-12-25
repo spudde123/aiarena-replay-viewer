@@ -2,6 +2,8 @@
 
 from collections import Counter
 
+from sc2_remote_viewer.codec import EncodedChunk, decode_binary_chunk
+
 
 def _tri_decode(bits: int) -> bool | None:
     return None if bits == 0 else (bits == 2)
@@ -164,8 +166,14 @@ def decode_compact_detail(
 
 
 def decode_chunk_frames(
-    chunk: dict, *, type_names: dict[int, str] | None = None
+    chunk: EncodedChunk | bytes | bytearray | memoryview | dict,
+    *,
+    type_names: dict[int, str] | None = None,
 ) -> list[dict]:
+    if isinstance(chunk, EncodedChunk):
+        chunk = decode_binary_chunk(chunk.payload, type_names=type_names)
+    elif isinstance(chunk, (bytes, bytearray, memoryview)):
+        chunk = decode_binary_chunk(chunk, type_names=type_names)
     units_map: dict[str, list] = {}
     details_map: dict[str, object] = {}
     creep = None

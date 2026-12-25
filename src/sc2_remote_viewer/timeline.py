@@ -17,6 +17,8 @@ from .codec import (
     CHUNK_LOOPS,
     TIMELINE_VERSION,
     ChunkBuilder,
+    EncodedChunk,
+    decode_binary_chunk,
     encode_compact_detail,
     slice_compact_frames,
     trim_replay_export,
@@ -28,8 +30,10 @@ __all__ = [
     "TIMELINE_ID_RE",
     "TIMELINE_VERSION",
     "ChunkBuilder",
+    "EncodedChunk",
     "TimelineStore",
     "arena_timeline_id",
+    "decode_binary_chunk",
     "encode_compact_detail",
     "local_timeline_id",
     "valid_timeline_id",
@@ -134,7 +138,7 @@ class TimelineStore:
                     shutil.rmtree(child, ignore_errors=True)
                     continue
                 if not all(
-                    (child / f"chunk-{c['index']:04d}.json.gz").is_file()
+                    (child / f"chunk-{c['index']:04d}.bin.gz").is_file()
                     for c in meta["chunks"]
                 ):
                     shutil.rmtree(child, ignore_errors=True)
@@ -217,27 +221,27 @@ class TimelineStore:
         self.entries[timeline_id] = meta
         return meta
 
-    def append_chunk(self, timeline_id: str, chunk: dict) -> dict:
+    def append_chunk(self, timeline_id: str, chunk: EncodedChunk) -> dict:
         meta = self.entries[timeline_id]
-        index = chunk["index"]
-        payload = _gzip_json(chunk)
+        index = chunk.index
+        payload = gzip.compress(chunk.payload, compresslevel=6)
         chunk_summary = {
             "index": index,
-            "start_loop": chunk["start_loop"],
-            "end_loop": chunk["end_loop"],
-            "frames": len(chunk["frames"]),
-            "first_frame_id": chunk["frames"][0]["frame_id"],
-            "last_frame_id": chunk["frames"][-1]["frame_id"],
+            "start_loop": chunk.start_loop,
+            "end_loop": chunk.end_loop,
+            "frames": chunk.frame_count,
+            "first_frame_id": chunk.first_frame_id,
+            "last_frame_id": chunk.last_frame_id,
         }
         if self.root is None:
             self._mem_chunks[timeline_id][index] = payload
         else:
             directory = self._dir(timeline_id)
-            _atomic_write_bytes(directory / f"chunk-{index:04d}.json.gz", payload)
+            _atomic_write_bytes(directory / f"chunk-{index:04d}.bin.gz", payload)
         meta["chunks"].append(chunk_summary)
-        meta["buffered_loops"] = max(meta["buffered_loops"], chunk["end_loop"])
-        meta["duration_loops"] = max(meta["duration_loops"], chunk["end_loop"])
-        meta["frame_count"] += len(chunk["frames"])
+        meta["buffered_loops"] = max(meta["buffered_loops"], chunk.end_loop)
+        meta["duration_loops"] = max(meta["duration_loops"], chunk.end_loop)
+        meta["frame_count"] += chunk.frame_count
         meta["size_bytes"] += len(payload)
         return meta
 
@@ -388,7 +392,7 @@ class TimelineStore:
             raise FileNotFoundError("Chunk not found")
         if self.root is None:
             return self._mem_chunks[timeline_id][index]
-        path = self._dir(timeline_id) / f"chunk-{index:04d}.json.gz"
+        path = self._dir(timeline_id) / f"chunk-{index:04d}.bin.gz"
         if not path.is_file():
             raise FileNotFoundError("Chunk file missing")
         return path
@@ -401,11 +405,17 @@ class TimelineStore:
         except (OSError, EOFError, zlib.error, ValueError) as exc:
             raise ValueError("Corrupt timeline bootstrap") from exc
 
-    def read_chunk(self, timeline_id: str, index: int) -> dict:
+    def read_chunk(
+        self,
+        timeline_id: str,
+        index: int,
+        *,
+        type_names: dict[int, str] | None = None,
+    ) -> dict:
         source = self.chunk_bytes(timeline_id, index)
         raw = source.read_bytes() if isinstance(source, Path) else source
         try:
-            return json.loads(gzip.decompress(raw))
+            return decode_binary_chunk(gzip.decompress(raw), type_names=type_names)
         except (OSError, EOFError, zlib.error, ValueError) as exc:
             raise ValueError("Corrupt timeline chunk") from exc
 
@@ -425,7 +435,10 @@ class TimelineStore:
         if end_chunk_idx is None:
             raise ValueError("That capture is no longer available; try again")
         bootstrap = self.read_bootstrap(timeline_id)
-        end_chunk = self.read_chunk(timeline_id, end_chunk_idx)
+        type_names = {
+            t[0]: t[1] for t in (bootstrap.get("terrain") or {}).get("types", ())
+        }
+        end_chunk = self.read_chunk(timeline_id, end_chunk_idx, type_names=type_names)
         end_raw = next(
             (f for f in end_chunk["frames"] if f["frame_id"] == frame_id), None
         )
@@ -443,7 +456,7 @@ class TimelineStore:
             source_chunks.append(
                 end_chunk
                 if c["index"] == end_chunk_idx
-                else self.read_chunk(timeline_id, c["index"])
+                else self.read_chunk(timeline_id, c["index"], type_names=type_names)
             )
         clip_frames = slice_compact_frames(
             source_chunks, start_loop, end_loop, frame_id

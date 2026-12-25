@@ -79,7 +79,10 @@ async def test_static_assets_status_and_demo_timeline_endpoints(client):
     chunk_res = await client.get("/timelines/demo/chunks/0")
     assert chunk_res.status == 200
     assert "immutable" in chunk_res.headers["Cache-Control"]
-    chunk = await chunk_res.json()
+    assert chunk_res.content_type == "application/octet-stream"
+    from sc2_remote_viewer.codec import decode_binary_chunk
+
+    chunk = decode_binary_chunk(await chunk_res.read())
     assert chunk["index"] == 0 and len(chunk["frames"]) > 0
     assert len(chunk["frames"][0]["units"][0]) == 12
     assert chunk["frames"][0]["creep"]["encoding"] == "u1-base64"

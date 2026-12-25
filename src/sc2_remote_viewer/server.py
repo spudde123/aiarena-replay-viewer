@@ -254,9 +254,14 @@ def create_app(
             f'<link rel="canonical" href="{url}">'
         )
 
-    def serve_gzip(source: bytes | Path, *, immutable: bool) -> web.StreamResponse:
+    def serve_gzip(
+        source: bytes | Path,
+        *,
+        immutable: bool,
+        content_type: str = "application/json",
+    ) -> web.StreamResponse:
         headers = {
-            "Content-Type": "application/json",
+            "Content-Type": content_type,
             "Content-Encoding": "gzip",
             "Cache-Control": (
                 "public, max-age=31536000, immutable" if immutable else "no-store"
@@ -333,7 +338,9 @@ def create_app(
         except FileNotFoundError as exc:
             raise web.HTTPNotFound(text="Timeline chunk unavailable") from exc
         store.touch(tid)
-        return serve_gzip(source, immutable=True)
+        return serve_gzip(
+            source, immutable=True, content_type="application/octet-stream"
+        )
 
     async def watch_page(request):
         tid = request.match_info.get("timeline_id")
