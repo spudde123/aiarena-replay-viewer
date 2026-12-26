@@ -116,6 +116,8 @@ function harness({ wide = false, theater = false, fullscreen = false } = {}) {
   return {
     render: (value) => api.render(value),
     layout: api.layout,
+    setDockOpen: api.setDockOpen,
+    isDockOpen: api.isDockOpen,
     fullscreen: (value) => {
       fullscreen = value;
       api.layout();
@@ -421,4 +423,53 @@ test('economy updates existing table rows in place without remounting', () => {
   assert.equal(table.children[1].children[0], row);
   assert.match(row.textContent, /350 M/);
   assert.match(row.textContent, /24 \/ 23/);
+});
+
+test('narrow expanded views open insights on demand as a drawer with live economy view', () => {
+  const ui = harness({ wide: false, theater: true });
+  const first = state([job(1, [0.3])]);
+  first.panels.players[0].stats = {
+    sample_loop: 160,
+    minerals: 250,
+    vespene: 80,
+    mineral_income: 520,
+    vespene_income: 160,
+    workers: 22,
+    supply_used: 30,
+    supply_cap: 39,
+  };
+  ui.render(first);
+  assert.equal(ui.get('#match-dock').hidden, true);
+  assert.equal(ui.isDockOpen(), false);
+  assert.equal(ui.get('#dock-production').children.length, 0);
+
+  // Even if desktop collapse had been toggled earlier, drawer mode shows content.
+  ui.get('#dock-toggle').onclick();
+  assert.equal(ui.setDockOpen(true), true);
+  assert.equal(ui.get('#match-dock').hidden, false);
+  assert.equal(ui.get('#match-dock').dataset.drawer, 'open');
+  assert.equal(ui.get('#match-dock-content').hidden, false);
+  assert.match(ui.get('#dock-production').textContent, /30%/);
+
+  ui.get('#dock-show-economy').onclick();
+  assert.equal(ui.get('#dock-economy').hidden, false);
+  assert.equal(ui.get('#dock-production').hidden, true);
+  assert.match(ui.get('#dock-economy').textContent, /250 M/);
+  assert.match(ui.get('#dock-economy').textContent, /22/);
+  assert.match(ui.get('#dock-economy').textContent, /30 \/ 39/);
+
+  const card = ui.get('#dock-economy').children[0].children[0];
+  const next = structuredClone(first);
+  next.panels.players[0].stats.sample_loop = 320;
+  next.panels.players[0].stats.minerals = 600;
+  ui.render(next);
+  assert.equal(ui.get('#dock-economy').children[0].children[0], card);
+  assert.match(ui.get('#dock-economy').textContent, /600 M/);
+
+  // Switching to wide desktop exits drawer mode and keeps the docked sidebar visible.
+  ui.media.matches = true;
+  ui.layout();
+  assert.equal(ui.isDockOpen(), false);
+  assert.equal(ui.get('#match-dock').dataset.drawer, 'off');
+  assert.equal(ui.get('#match-dock').hidden, false);
 });

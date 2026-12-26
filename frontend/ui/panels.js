@@ -790,10 +790,89 @@ export function initPanels({
   let dockVisible = false;
   let dockMode = 'production';
   let dockCollapsed = false;
-  const wide = win.matchMedia('(min-width: 1200px)');
+  let dockDrawerOpen = false;
+  let dockEconomyView = null;
+  const wide = win.matchMedia('(min-width: 1200px) and (min-height: 541px)');
+
+  function isExpanded() {
+    return (
+      doc.body.classList.contains('theater') ||
+      doc.fullscreenElement === $('#stage')
+    );
+  }
+
+  function isDrawerMode() {
+    return !wide.matches && isExpanded() && dockDrawerOpen;
+  }
+
+  function renderDockEconomy(data, sessionId, container) {
+    if (!data?.players?.length) {
+      dockEconomyView = null;
+      empty(container, 'Player economy data appears with an SC2 replay.');
+      return;
+    }
+    const key = JSON.stringify([
+      sessionId,
+      data.players.map((p) => [p.id, p.name, p.race, p.color]),
+    ]);
+    if (dockEconomyView?.key !== key) {
+      const grid = el('div', 'activity-grid');
+      const cards = data.players.map((player) => {
+        const card = el('section', 'activity-player dock-economy-card');
+        const heading = el('div', 'activity-heading');
+        const owner = el('h3');
+        owner.append(identity(player));
+        const race = el('span', 'subtle', player.race || '');
+        heading.append(owner, race);
+        const list = el('dl', 'dock-economy-stats');
+        const row = (label, valueClass = '') => {
+          const item = el('div');
+          const dt = el('dt', '', label);
+          const dd = el('dd', valueClass, '—');
+          item.append(dt, dd);
+          list.append(item);
+          return dd;
+        };
+        const makePair = (label) => {
+          const item = el('div');
+          const dt = el('dt', '', label);
+          const dd = el('dd');
+          const min = el('span', 'mineral', '—');
+          const gas = el('span', 'gas', '—');
+          dd.append(min, el('span', 'muted', ' / '), gas);
+          item.append(dt, dd);
+          list.append(item);
+          return { min, gas };
+        };
+        const bank = makePair('Bank');
+        const income = makePair('Income / min');
+        const workers = row('Workers');
+        const supply = row('Supply');
+        card.append(heading, list);
+        grid.append(card);
+        return { bank, income, workers, supply };
+      });
+      container.replaceChildren(grid);
+      dockEconomyView = { key, cards };
+    }
+    data.players.forEach((player, index) => {
+      const s = player.stats;
+      const card = dockEconomyView.cards[index];
+      setText(card.bank.min, `${fmt(s?.minerals)} M`);
+      setText(card.bank.gas, `${fmt(s?.vespene)} V`);
+      setText(card.income.min, `${fmt(s?.mineral_income)} M`);
+      setText(card.income.gas, `${fmt(s?.vespene_income)} V`);
+      setText(card.workers, fmt(s?.workers));
+      setText(card.supply, `${fmt(s?.supply_used)} / ${fmt(s?.supply_cap)}`);
+    });
+  }
 
   function renderDock() {
-    if (!dockVisible || dockCollapsed || !latestDockState) {
+    if (
+      !dockVisible ||
+      (!isDrawerMode() && dockCollapsed) ||
+      !latestDockState
+    ) {
       return;
     }
     const { panels, session_id: sessionId } = latestDockState;
@@ -811,11 +890,22 @@ export function initPanels({
       changedActivity('dock-production', key, activity?.production, () =>
         production(panels, sessionId, $('#dock-production')),
       );
-    } else {
+    } else if (dockMode === 'inventory') {
       changedActivity('dock-inventory', key, activity?.inventory, () =>
         renderInventory(panels, sessionId, $('#dock-inventory'), {
           interactive: false,
         }),
+      );
+    } else {
+      const econKey = panels
+        ? [
+            sessionId,
+            panels.error,
+            panels.players.map((p) => [p.id, p.name, p.stats?.sample_loop]),
+          ]
+        : null;
+      changed('dock-economy', econKey, () =>
+        renderDockEconomy(panels, sessionId, $('#dock-economy')),
       );
     }
   }
@@ -920,22 +1010,33 @@ export function initPanels({
   }
 
   function layout() {
-    dockVisible =
-      wide.matches &&
-      (doc.body.classList.contains('theater') ||
-        doc.fullscreenElement === $('#stage'));
-    $('#match-dock').hidden = !dockVisible;
+    const expanded = isExpanded();
+    if (!expanded || wide.matches) {
+      dockDrawerOpen = false;
+    }
+    const drawerMode = !wide.matches && expanded && dockDrawerOpen;
+    dockVisible = (wide.matches && expanded) || drawerMode;
+    const dock = $('#match-dock');
+    dock.hidden = !dockVisible;
+    dock.dataset.drawer = drawerMode ? 'open' : 'off';
+    $('#match-dock-content').hidden = drawerMode ? false : dockCollapsed;
     renderDock();
     view()?.invalidateLayout?.();
   }
 
-  for (const mode of ['production', 'inventory']) {
+  function setDockOpen(open) {
+    dockDrawerOpen = Boolean(open) && !wide.matches && isExpanded();
+    layout();
+    return dockDrawerOpen;
+  }
+
+  for (const mode of ['production', 'inventory', 'economy']) {
     $(`#dock-show-${mode}`).onclick = () => {
       if (dockMode === mode) {
         return;
       }
       dockMode = mode;
-      for (const name of ['production', 'inventory']) {
+      for (const name of ['production', 'inventory', 'economy']) {
         $(`#dock-show-${name}`).setAttribute(
           'aria-pressed',
           String(name === mode),
@@ -945,7 +1046,9 @@ export function initPanels({
       $('#dock-caption').textContent =
         mode === 'production'
           ? 'Active jobs · reported progress'
-          : 'Observed types · ready / pending jobs';
+          : mode === 'inventory'
+            ? 'Observed types · ready / pending jobs'
+            : 'Resource bank, income, workers & supply';
       renderDock();
       $('.match-dock-scroll').scrollTop = 0; // Explicit view switch only, never on capture updates.
     };
@@ -963,5 +1066,11 @@ export function initPanels({
 
   wide.addEventListener('change', layout);
   layout();
-  return { render, time, layout };
+  return {
+    render,
+    time,
+    layout,
+    setDockOpen,
+    isDockOpen: isDrawerMode,
+  };
 }

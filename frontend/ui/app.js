@@ -54,6 +54,8 @@ export function initViewer({
     );
     $('#step').disabled = !ready;
     $('#step-back').disabled = !ready;
+    $('#tools-step-back').disabled = !ready;
+    $('#tools-step-forward').disabled = !ready;
     $('#skip-back').disabled = !ready;
     $('#skip-forward').disabled = !ready;
     $('#speed').disabled = !ready;
@@ -548,11 +550,180 @@ export function initViewer({
     }
   };
 
+  const isEmbed = () => Boolean(doc.body.classList?.contains?.('embed'));
+  const isExpanded = () =>
+    Boolean(
+      doc.body.classList?.contains?.('theater') ||
+        doc.fullscreenElement === $('#stage'),
+    );
+  const compactNormalMedia = win.matchMedia?.(
+    '(max-width: 900px), (max-height: 540px)',
+  );
+  const compactExpandedMedia = win.matchMedia?.(
+    '(max-width: 1199px), (max-height: 540px)',
+  );
+  let toolsOpen = false;
+  let hudHidden = false;
+
+  const useCompactTools = () =>
+    !isEmbed() &&
+    Boolean(
+      compactNormalMedia?.matches ||
+        (isExpanded() && compactExpandedMedia?.matches),
+    );
+
+  function syncToolsLocation() {
+    const hudControls = $('#scene-hud-controls');
+    const clipTools = $('#clip-tools');
+    const toolsBody = $('#stage-tools-body');
+    const sceneHud = $('#scene-hud');
+    const stage = $('#stage');
+    if (
+      !hudControls ||
+      !clipTools ||
+      !toolsBody?.append ||
+      !sceneHud?.append ||
+      !stage?.append
+    ) {
+      return;
+    }
+    if (useCompactTools()) {
+      if (hudControls.parentNode !== toolsBody) {
+        toolsBody.append(hudControls);
+      }
+      if (clipTools.parentNode !== toolsBody) {
+        toolsBody.append(clipTools);
+      }
+    } else {
+      if (hudControls.parentNode !== sceneHud) {
+        sceneHud.append(hudControls);
+      }
+      if (clipTools.parentNode !== stage) {
+        stage.append(clipTools);
+      }
+      toolsOpen = false;
+    }
+  }
+
+  function syncOverlayState() {
+    syncToolsLocation();
+    const expanded = isExpanded();
+    const compactExpanded =
+      !isEmbed() && expanded && Boolean(compactExpandedMedia?.matches);
+    if (!compactExpanded) {
+      hudHidden = false;
+    }
+    const stage = $('#stage');
+    if (stage?.dataset) {
+      stage.dataset.hud = hudHidden ? 'hidden' : 'visible';
+      stage.dataset.overlayMode = compactExpanded
+        ? 'expanded'
+        : useCompactTools()
+          ? 'compact'
+          : 'default';
+    }
+    const hudToggle = $('#overlay-hud-toggle');
+    hudToggle.setAttribute('aria-pressed', String(hudHidden));
+    hudToggle.setAttribute(
+      'aria-label',
+      hudHidden ? 'Show controls' : 'Hide controls',
+    );
+    const insightsOpen = Boolean(panels?.isDockOpen?.());
+    const insightsButton = $('#overlay-insights');
+    insightsButton.setAttribute('aria-expanded', String(insightsOpen));
+    insightsButton.setAttribute(
+      'aria-label',
+      insightsOpen ? 'Hide insights' : 'Show insights',
+    );
+    const showTools = toolsOpen && useCompactTools() && !hudHidden;
+    $('#stage-tools-panel').hidden = !showTools;
+    $('#overlay-tools').setAttribute('aria-expanded', String(showTools));
+    $('#overlay-scrim').hidden = !(showTools || insightsOpen);
+    const fullscreenUnavailable = doc.fullscreenEnabled === false && !isEmbed();
+    const hideToolsFullscreen = fullscreenUnavailable || !expanded;
+    $('#fullscreen').hidden = fullscreenUnavailable;
+    $('#tools-fullscreen').hidden = hideToolsFullscreen;
+    $('#stage-tools-view').hidden = hideToolsFullscreen;
+    $('#tools-fullscreen').textContent = doc.fullscreenElement
+      ? 'Exit fullscreen'
+      : 'Fullscreen';
+    tacticalView?.invalidateLayout?.();
+  }
+
+  $('#overlay-insights').onclick = () => {
+    const next = !panels?.isDockOpen?.();
+    if (next) {
+      toolsOpen = false;
+      hudHidden = false;
+    }
+    panels?.setDockOpen?.(next);
+    syncOverlayState();
+  };
+  $('#dock-close').onclick = () => {
+    panels?.setDockOpen?.(false);
+    syncOverlayState();
+    $('#overlay-insights').focus?.();
+  };
+  $('#overlay-tools').onclick = () => {
+    const next = !toolsOpen;
+    if (next) {
+      hudHidden = false;
+      panels?.setDockOpen?.(false);
+    }
+    toolsOpen = next;
+    syncOverlayState();
+  };
+  $('#stage-tools-close').onclick = () => {
+    toolsOpen = false;
+    syncOverlayState();
+    $('#overlay-tools').focus?.();
+  };
+  $('#overlay-scrim').onclick = () => {
+    toolsOpen = false;
+    panels?.setDockOpen?.(false);
+    syncOverlayState();
+  };
+  $('#overlay-hud-toggle').onclick = () => {
+    hudHidden = !hudHidden;
+    if (hudHidden) {
+      toolsOpen = false;
+      panels?.setDockOpen?.(false);
+    }
+    syncOverlayState();
+  };
+  $('#overlay-expand').onclick = () => {
+    $('#theater').click();
+  };
+  $('#overlay-exit').onclick = () => {
+    if (doc.fullscreenElement) {
+      $('#fullscreen').click();
+    } else if (doc.body.classList?.contains?.('theater')) {
+      $('#theater').click();
+    }
+  };
+  $('#tools-step-back').onclick = () => command('step_back');
+  $('#tools-step-forward').onclick = () => command('step');
+  $('#tools-fullscreen').onclick = () => {
+    toolsOpen = false;
+    syncOverlayState();
+    $('#fullscreen').click();
+  };
+  $('#scene-reset').addEventListener('click', () => {
+    if (toolsOpen) {
+      toolsOpen = false;
+      syncOverlayState();
+    }
+  });
+
   $('#theater').onclick = () => {
     const active = doc.body.classList.toggle('theater');
     $('#theater').setAttribute('aria-pressed', String(active));
+    if (!active) {
+      toolsOpen = false;
+      hudHidden = false;
+    }
     panels?.layout?.();
-    tacticalView?.invalidateLayout?.();
+    syncOverlayState();
   };
   $('#fullscreen').onclick = async () => {
     try {
@@ -562,16 +733,31 @@ export function initViewer({
         await $('#stage').requestFullscreen();
       }
     } catch (_) {
-      notice.textContent = 'Fullscreen is not available in this browser.';
+      if (!isEmbed() && !doc.body.classList?.contains?.('theater')) {
+        $('#theater').click();
+      } else {
+        notice.textContent = 'Fullscreen is not available in this browser.';
+      }
     }
   };
   doc.addEventListener('fullscreenchange', () => {
     $('#fullscreen').textContent = doc.fullscreenElement
       ? 'Exit fullscreen'
       : 'Fullscreen';
+    if (!doc.fullscreenElement) {
+      toolsOpen = false;
+      hudHidden = false;
+    }
     panels?.layout?.();
-    tacticalView?.invalidateLayout?.();
+    syncOverlayState();
   });
+
+  compactNormalMedia?.addEventListener?.('change', syncOverlayState);
+  compactExpandedMedia?.addEventListener?.('change', () => {
+    panels?.layout?.();
+    syncOverlayState();
+  });
+  syncOverlayState();
 
   win.addEventListener('keydown', (event) => {
     if (
@@ -587,21 +773,33 @@ export function initViewer({
     }
     if (
       event.key === 'Escape' &&
-      state?.inspection?.selected_tag &&
       !event.target.closest('input,select,textarea')
     ) {
-      event.preventDefault();
-      command('select', { tag: null });
-      return;
+      if (toolsOpen || panels?.isDockOpen?.()) {
+        event.preventDefault();
+        toolsOpen = false;
+        panels?.setDockOpen?.(false);
+        syncOverlayState();
+        return;
+      }
+      if (state?.inspection?.selected_tag) {
+        event.preventDefault();
+        command('select', { tag: null });
+        return;
+      }
     }
     const viewKey = event.key.toLowerCase();
+    const compactInsightsKey =
+      viewKey === 'h' && $('#stage')?.dataset?.overlayMode === 'expanded';
     const viewSelector =
       viewKey === 'f'
         ? '#fullscreen'
         : viewKey === 't'
           ? '#theater'
           : viewKey === 'h'
-            ? '#dock-toggle'
+            ? compactInsightsKey
+              ? '#overlay-insights'
+              : '#dock-toggle'
             : null;
     if (viewSelector) {
       if (
@@ -611,7 +809,7 @@ export function initViewer({
       ) {
         return;
       }
-      if (viewKey === 'h' && $('#match-dock').hidden) {
+      if (viewKey === 'h' && !compactInsightsKey && $('#match-dock').hidden) {
         return;
       }
       const button = $(viewSelector);

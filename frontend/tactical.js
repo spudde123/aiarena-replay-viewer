@@ -962,7 +962,14 @@ export class TacticalView {
       if (this.obstaclesDirty || !this._cachedObstacles) {
         const c = this.canvas.getBoundingClientRect();
         const obstacle = (id) => {
-          const r = $(id).getBoundingClientRect();
+          const node = $(id);
+          if (!node) {
+            return null;
+          }
+          const r = node.getBoundingClientRect();
+          if (!r.width || !r.height) {
+            return null;
+          }
           return {
             x: r.left - c.left - 4,
             y: r.top - c.top - 4,
@@ -970,10 +977,16 @@ export class TacticalView {
             height: r.height + 8,
           };
         };
-        const hud = obstacle('scene-hud');
+        const hud = [
+          obstacle('scene-hud'),
+          obstacle('overlay-actions'),
+          obstacle('playback-dock'),
+        ].filter(Boolean);
         this._cachedObstacles = {
-          all: [hud, obstacle('players'), obstacle('match-dock')],
-          hudOnly: [hud],
+          all: [...hud, obstacle('players'), obstacle('match-dock')].filter(
+            Boolean,
+          ),
+          hudOnly: hud,
         };
         this.obstaclesDirty = false;
       }

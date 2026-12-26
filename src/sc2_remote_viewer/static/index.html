@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="Watch StarCraft II bot matches from aiarena.net in your browser, with timeline scrubbing, 3D units, and replay analysis.">
 <meta property="og:type" content="website">
@@ -28,40 +28,65 @@
         <div class="scene-surface">
           <div class="viewport"><svg id="order-overlay" aria-hidden="true"><defs><marker id="target-arrowhead" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 Z" fill="#ffdc76"/></marker></defs><g id="order-arrows"></g></svg>
             <canvas id="tactical-canvas" aria-label="Tactical 3D replay: drag to pan, scroll to zoom, click a player unit to inspect" tabindex="0"></canvas>
-            <div id="scene-hud" class="scene-hud"><div><span id="scene-status" role="status">Loading…</span><p id="scene-hover">Drag to pan · scroll to zoom · click a player unit to inspect</p></div><label class="unit-size-control" for="unit-size">Unit size <input id="unit-size" type="range" min="1" max="3" step="0.1" value="1.5" title="Local visual size; buildings and resources stay fixed"><output id="unit-size-value" for="unit-size">1.5×</output></label><button id="scene-reset" class="quiet">Fit map</button></div>
+            <div id="scene-hud" class="scene-hud"><div><span id="scene-status" role="status">Loading…</span><p id="scene-hover">Drag to pan · scroll to zoom · click a player unit to inspect</p></div><div id="scene-hud-controls" class="scene-hud-controls"><label class="unit-size-control" for="unit-size">Unit size <input id="unit-size" type="range" min="1" max="3" step="0.1" value="1.5" title="Local visual size; buildings and resources stay fixed"><output id="unit-size-value" for="unit-size">1.5×</output></label><button id="scene-reset" class="quiet">Fit map</button></div></div>
             <section id="unit-popup" class="unit-inspector unit-popup" hidden aria-label="Selected unit"><div class="unit-inspector-heading"><div><p class="eyebrow">UNIT INSPECTOR</p><h3 id="unit-selected-title">No unit selected</h3></div><button id="unit-clear" class="text-button" disabled>Clear</button></div><div id="unit-detail" class="unit-detail"><p class="empty-state">Choose a unit from the roster, or open a type from Inventory.</p></div></section>
             <div id="scene-empty" class="scene-empty"><span class="empty-orbit" aria-hidden="true">◈</span><h2 id="scene-empty-title">Loading replay…</h2><p id="scene-empty-detail">Preparing terrain and replay timeline.</p></div>
           </div>
+          <div id="overlay-actions" class="overlay-actions" role="toolbar" aria-label="Map controls">
+            <button id="overlay-insights" class="icon-button overlay-button" type="button" aria-label="Show insights" aria-expanded="false" aria-controls="match-dock" title="Production, inventory &amp; economy"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13h2.5V7H2v6zm4.75 0h2.5V3h-2.5v10zm4.75 0H14V5.5h-2.5V13z"/></svg></button>
+            <button id="overlay-tools" class="icon-button overlay-button" type="button" aria-label="Map and clip tools" aria-expanded="false" aria-controls="stage-tools-panel" title="Unit size, fit map &amp; clips"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h5v1.5H2V4zm7 0h5v1.5H9V4zM6.5 2.5h2v4.5h-2v-4.5zM2 10.5h8V12H2v-1.5zm10 0h2V12h-2v-1.5zM9.5 9h2v4.5h-2V9z"/></svg></button>
+            <button id="overlay-expand" class="icon-button overlay-button" type="button" aria-label="Expand map" title="Theater mode"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h4.5v1.5H3.5v3H2V2zm7.5 0H14v4.5h-1.5v-3h-3V2zM2 9.5h1.5v3h3V14H2V9.5zm10.5 0H14V14H9.5v-1.5h3v-3z"/></svg></button>
+            <button id="overlay-hud-toggle" class="icon-button overlay-button" type="button" aria-label="Hide controls" aria-pressed="false" title="Hide or show controls"><svg class="icon-hud-hide" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5C4.5 3.5 1.8 5.8 1 8c.8 2.2 3.5 4.5 7 4.5s6.2-2.3 7-4.5c-.8-2.2-3.5-4.5-7-4.5zm0 7.2a2.7 2.7 0 1 1 0-5.4 2.7 2.7 0 0 1 0 5.4zm0-4.2a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3z"/></svg><svg class="icon-hud-show" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 1.2L1.1 2.3l2.2 2.2C2.1 5.4 1.3 6.6 1 8c.8 2.2 3.5 4.5 7 4.5 1.3 0 2.5-.3 3.5-.8l2.3 2.3 1.1-1.1L2.2 1.2zM8 11c-2.5 0-4.6-1.5-5.4-3 .4-.8 1-1.6 1.8-2.1l1.2 1.2a2.6 2.6 0 0 0 3.3 3.3l1.1 1.1c-.6.3-1.3.5-2 .5zm5.4-3c-.3.6-.8 1.2-1.4 1.7l1.1 1.1c.9-.8 1.6-1.7 1.9-2.8-.8-2.2-3.5-4.5-7-4.5-1 0-1.9.2-2.7.5l1.3 1.3c.4-.2.9-.3 1.4-.3 2.5 0 4.6 1.5 5.4 3z"/></svg></button>
+            <button id="overlay-exit" class="icon-button overlay-button" type="button" aria-label="Exit expanded view" title="Exit expanded view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.3 2.2L2.2 3.3 6.9 8l-4.7 4.7 1.1 1.1L8 9.1l4.7 4.7 1.1-1.1L9.1 8l4.7-4.7-1.1-1.1L8 6.9 3.3 2.2z"/></svg></button>
+          </div>
           <aside id="match-dock" class="match-dock" aria-label="Insights" hidden>
-            <div class="match-dock-heading"><span class="eyebrow">INSIGHTS</span><button id="dock-toggle" class="text-button" aria-keyshortcuts="h" title="Show/hide insights (H)" aria-expanded="true" aria-controls="match-dock-content">Hide</button></div>
+            <div class="match-dock-heading"><span class="eyebrow">INSIGHTS</span><button id="dock-toggle" class="text-button" aria-keyshortcuts="h" title="Show/hide insights (H)" aria-expanded="true" aria-controls="match-dock-content">Hide</button><button id="dock-close" class="text-button" type="button" aria-label="Close insights">Close</button></div>
             <div id="match-dock-content" class="match-dock-content">
-              <div class="dock-switch" role="group" aria-label="Map insight view"><button id="dock-show-production" class="text-button" aria-pressed="true" aria-controls="dock-production">Production</button><button id="dock-show-inventory" class="text-button" aria-pressed="false" aria-controls="dock-inventory">Inventory</button></div>
+              <div class="dock-switch" role="group" aria-label="Map insight view"><button id="dock-show-production" class="text-button" aria-pressed="true" aria-controls="dock-production">Production</button><button id="dock-show-inventory" class="text-button" aria-pressed="false" aria-controls="dock-inventory">Inventory</button><button id="dock-show-economy" class="text-button" aria-pressed="false" aria-controls="dock-economy">Economy</button></div>
               <p id="dock-caption" class="dock-caption">Active jobs · reported progress</p>
               <div class="match-dock-scroll" tabindex="0" role="region" aria-label="Map insight summary">
                 <div id="dock-production"><p class="empty-state">Waiting for replay data.</p></div>
                 <div id="dock-inventory" hidden><p class="empty-state">Waiting for replay data.</p></div>
+                <div id="dock-economy" hidden><p class="empty-state">Waiting for replay data.</p></div>
               </div>
             </div>
           </aside>
           <div id="players" class="player-strip" aria-label="Player resources"><div class="empty-card">Player resources appear here when a replay is loaded.</div></div>
         </div>
-        <div class="playback-toolbar main-toolbar">
-          <div class="timecode"><strong id="time">00:00</strong><span class="muted">/ <span id="duration">—</span></span><span id="game-loop" class="muted" title="Game loop"></span></div>
-          <div class="transport"><button id="skip-back" class="quiet" title="Rewind 10 game seconds (Left Arrow)" disabled>−10s</button><button id="step-back" class="quiet icon-button" title="Previous capture (,)" aria-label="Previous capture" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z"/></svg></button><button id="pause" class="primary icon-button" title="Play or pause (Space)" aria-label="Play" data-action="play" disabled><svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11L13.5 8z"/></svg><svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg></button><button id="step" class="quiet icon-button" title="Next capture (.)" aria-label="Next capture" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z"/></svg></button><button id="skip-forward" class="quiet" title="Forward 10 game seconds (Right Arrow)" disabled>+10s</button></div>
-          <div class="view-actions"><label class="speed-label" for="speed">Speed <select id="speed" title="Shortcuts outside form controls: − slower, + or = faster" aria-keyshortcuts="- = Shift+=" disabled>
-          <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option>
-          </select></label><button id="theater" class="text-button" aria-pressed="false" aria-keyshortcuts="t" title="Toggle theater mode (T)">Theater</button><button id="fullscreen" class="text-button" aria-keyshortcuts="f" title="Toggle fullscreen (F)">Fullscreen</button></div>
-        </div>
-        <div id="scrubber-wrap" class="progress-wrap">
-          <div id="scrubber-track" class="scrubber-track">
-            <div class="scrubber-buffered"></div>
-            <div class="scrubber-played"></div>
-            <input id="timeline-scrubber" type="range" min="0" max="1" step="any" value="0" aria-label="Replay timeline scrubber" disabled>
+        <div id="overlay-scrim" class="overlay-scrim" hidden aria-hidden="true"></div>
+        <section id="stage-tools-panel" class="stage-tools-panel" aria-label="Map and clip tools" hidden>
+          <div class="stage-tools-heading"><span class="eyebrow">TOOLS</span><button id="stage-tools-close" class="text-button" type="button" aria-label="Close tools">Close</button></div>
+          <div id="stage-tools-body" class="stage-tools-body"></div>
+          <div id="stage-tools-capture" class="stage-tools-capture">
+            <span class="stage-tools-label">Capture step</span>
+            <div class="stage-tools-step-row">
+              <button id="tools-step-back" class="quiet" type="button" disabled>Prev capture</button>
+              <button id="tools-step-forward" class="quiet" type="button" disabled>Next capture</button>
+            </div>
           </div>
-          <div class="progress-caption"><span id="playback-state">Loading timeline…</span><span id="buffer-status">Preparing…</span></div>
+          <div id="stage-tools-view" class="stage-tools-view">
+            <button id="tools-fullscreen" class="quiet" type="button">Fullscreen</button>
+          </div>
+        </section>
+        <div id="playback-dock" class="playback-dock">
+          <div class="playback-toolbar main-toolbar">
+            <div class="timecode"><strong id="time">00:00</strong><span class="muted time-total">/ <span id="duration">—</span></span><span id="game-loop" class="muted" title="Game loop"></span></div>
+            <div class="transport"><button id="skip-back" class="quiet" title="Rewind 10 game seconds (Left Arrow)" disabled>−10s</button><button id="step-back" class="quiet icon-button" title="Previous capture (,)" aria-label="Previous capture" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h2v10H3zM13 3v10L6 8z"/></svg></button><button id="pause" class="primary icon-button" title="Play or pause (Space)" aria-label="Play" data-action="play" disabled><svg class="icon-play" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2.5v11L13.5 8z"/></svg><svg class="icon-pause" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg></button><button id="step" class="quiet icon-button" title="Next capture (.)" aria-label="Next capture" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 3h2v10h-2zM3 3v10l7-5z"/></svg></button><button id="skip-forward" class="quiet" title="Forward 10 game seconds (Right Arrow)" disabled>+10s</button></div>
+            <div class="view-actions"><label class="speed-label" for="speed"><span class="speed-label-text">Speed</span> <select id="speed" title="Shortcuts outside form controls: − slower, + or = faster" aria-keyshortcuts="- = Shift+=" disabled>
+            <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option>
+            </select></label><button id="theater" class="text-button" aria-pressed="false" aria-keyshortcuts="t" title="Toggle theater mode (T)">Theater</button><button id="fullscreen" class="text-button" aria-keyshortcuts="f" title="Toggle fullscreen (F)">Fullscreen</button></div>
+          </div>
+          <div id="scrubber-wrap" class="progress-wrap">
+            <div id="scrubber-track" class="scrubber-track">
+              <div class="scrubber-buffered"></div>
+              <div class="scrubber-played"></div>
+              <input id="timeline-scrubber" type="range" min="0" max="1" step="any" value="0" aria-label="Replay timeline scrubber" disabled>
+            </div>
+            <div class="progress-caption"><span id="playback-state">Loading timeline…</span><span id="buffer-status">Preparing…</span></div>
+          </div>
+          <div id="clip-playback" class="playback-toolbar" hidden><label for="clip-position">Clip position</label><input id="clip-position" type="range" min="0" max="30" step="any" value="0"><span id="clip-timing"></span><label><input id="clip-loop" type="checkbox" checked> Loop</label></div>
         </div>
         <div id="clip-tools" class="playback-toolbar"><label>Clip length <select id="clip-seconds"><option value="10">10 seconds</option><option value="15">15 seconds</option><option value="30" selected>30 seconds</option></select></label><button id="create-clip" disabled>Create clip</button><a id="clip-link" hidden target="_blank" rel="noopener">Open clip</a><button id="copy-clip" hidden>Copy link</button><span id="clip-notice" role="status"></span></div>
-        <div id="clip-playback" class="playback-toolbar" hidden><label for="clip-position">Clip position</label><input id="clip-position" type="range" min="0" max="30" step="any" value="0"><span id="clip-timing"></span><label><input id="clip-loop" type="checkbox" checked> Loop</label></div>
       </section>
       <p id="command-status" class="notice" role="status" aria-live="polite"></p>
       <div id="selection-status" class="selection-status" hidden><span id="selection-summary"></span><button id="selection-focus" class="text-button">Focus selected</button><button id="selection-clear" class="text-button">Clear selection</button></div>
