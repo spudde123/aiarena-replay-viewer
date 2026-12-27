@@ -239,26 +239,44 @@ def disruptor():
 
 
 def sentry():
-    # Hovering cyan core inside three curved gold blades.
-    ball((0, 0, 1.0), (0.42, 0.42, 0.46), "light", 8, 5)
-    for a, x, y in around(3, 1, 0):
-        ring((0, 0, 1.0), 0.86, 0.2, "goldlight", (0, 0, a - 0.75), (0, 1.5), 6)
-        ball((x * 0.72, y * 0.72, 1.05), (0.26, 0.26, 0.26), "team", 6, 4)
+    # Cradle the exposed orb in a pair of swept vanes, not a second Disruptor cage.
+    ball((0, 0, 1.0), (0.58, 0.58, 0.6), "light", 10, 6)
+    ring((0, 0, 0.94), 0.63, 0.13, "gold", n=12)
+    for s in SIDES:
+        tube(
+            [
+                (0.68, s * 0.13, 0.82),
+                (0.28, s * 0.75, 0.93),
+                (-0.46, s * 0.71, 1.15),
+                (-1.09, s * 0.42, 1.42),
+            ],
+            [0.07, 0.21, 0.18, 0],
+            "goldlight",
+            6,
+        )
+        ball((0.05, s * 0.74, 1.12), (0.36, 0.2, 0.2), "team", 6, 4)
     lathe((0, 0, 0.35), [(0.02, 0), (0.24, 0.3), (0.3, 0.42)], "gold", 6)
-    lathe((0, 0, 1.36), [(0.3, 0), (0, 0.42)], "gold", 6)
 
 
 def observer():
-    # A lens with small swept fins.
+    # A hooded lens and two split, upward curling sensor horns.
     ball((0, 0, 0.8), (0.55, 0.4, 0.34), "gold", 8, 4)
     ball((0.42, 0, 0.8), (0.34, 0.34, 0.34), "light", 8, 5)
     ball((0.7, 0, 0.8), (0.1, 0.13, 0.13), "navy", 6, 3)
-    wings(
-        [(0.0, 0.25, 0.85), (-0.55, 0.95, 1.0), (-1.05, 0.8, 0.9), (-0.45, 0.15, 0.85)],
-        0.1,
-        "team",
-    )
-    tube([(-0.4, 0, 0.85), (-1.2, 0, 0.95)], [0.16, 0], "gold")
+    ring((0.49, 0, 0.8), 0.35, 0.09, "bronze", (0, math.pi / 2, 0), n=10)
+    dome((0, 0, 0.97), (0.5, 0.39, 0.29), "team", 8, 3)
+    for s in SIDES:
+        tube(
+            [
+                (0.24, s * 0.27, 0.8),
+                (-0.28, s * 0.61, 0.89),
+                (-0.76, s * 0.52, 1.26),
+                (-0.97, s * 0.22, 1.47),
+            ],
+            [0.12, 0.18, 0.1, 0],
+            "goldlight",
+            6,
+        )
 
 
 def warp_prism(phasing=False):
@@ -413,14 +431,25 @@ def mothership():
         "goldlight",
         14,
     )
-    ball((0, 0, 1.25), (0.36, 0.36, 0.36), "light", 8, 5)
+    ring((0, 0, 1.19), 0.61, 0.19, "bronze", n=12)
+    ring((0, 0, 1.32), 0.54, 0.07, "light", n=12)
+    gem((0, 0, 1.39), (0.43, 0.43, 0.54), "light", 6)
     for a, x, y in around(3, 1, math.pi / 3):
-        ring((0, 0, 0.98), 1.18, 0.24, "team", (0, 0, a - 0.62), (0, 1.25), 7, tall=0.7)
+        ring((0, 0, 1.05), 1.15, 0.25, "team", (0, 0, a - 0.89), (0, 1.78), 8, tall=0.7)
+        plate(
+            [(1.68, 0), (0.89, 0.39), (0.54, 0), (0.89, -0.39)],
+            1.09,
+            0.34,
+            "gold",
+            0.27,
+            rot=(0, 0, a),
+        )
+        gem((x, y, 1.44), (0.24, 0.13, 0.13), "team", rot=(0, 0, a))
         wing(
             [
-                (x * 0.6 - y * 0.2, y * 0.6 + x * 0.2, 1.05),
-                (x * 1.6, y * 1.6, 1.25),
-                (x * 0.6 + y * 0.2, y * 0.6 - x * 0.2, 1.05),
+                (-x * 0.74 - y * 0.36, -y * 0.74 + x * 0.36, 1.02),
+                (-x * 1.36, -y * 1.36, 1.24),
+                (-x * 0.74 + y * 0.36, -y * 0.74 - x * 0.36, 1.02),
             ],
             0.16,
             "gold",
@@ -528,7 +557,9 @@ def gateway(warp=False):
         )
         ball((-0.02, s * 1.18, 1.35), (0.42, 0.26, 0.5), "team", 6, 4)
     if warp:
-        ball((0, 0, 1.25), (0.16, 0.82, 0.95), "light", 10, 6)
+        ball((0, 0, 1.35), (0.19, 0.86, 0.86), "navy", 12, 6)
+        ring((0.08, 0, 1.35), 0.76, 0.14, "light", (0, HALF, 0), n=16)
+        ring((0.17, 0, 1.35), 0.52, 0.06, "team", (0, HALF, 0), n=12)
         gem((0, 0, 2.6), (0.2, 0.2, 0.32), "light", 6)
     else:
         box((0, 0, 0.95), (0.3, 1.7, 1.4), "navy", top=(0.8, 0.7))
@@ -538,13 +569,17 @@ def gateway(warp=False):
 
 
 def cybernetics_core():
-    # Glowing orb held in a horizontal ring by three prongs.
+    # A compact hub surrounded by five smaller processor nodes.
     plinth(3)
-    lathe((0, 0, 0.3), [(0.95, 0), (0.5, 0.45)], "gold", 8)
-    ball((0, 0, 1.3), (0.58, 0.58, 0.58), "light", 10, 6)
-    ring((0, 0, 1.3), 0.88, 0.14, "goldlight", n=12)
-    for a, x, y in around(3, 1):
-        fang(a, 1.1, 1.75, 0.24, "team", 0.55)
+    lathe((0, 0, 0.28), [(0.82, 0), (0.55, 0.68), (0.71, 0.94)], "gold", 10)
+    ring((0, 0, 1.22), 0.53, 0.16, "team", n=12)
+    dome((0, 0, 1.22), (0.34, 0.34, 0.3), "goldlight", 8, 3)
+    for _, x, y in around(5, 1.01):
+        lathe((x, y, 0.28), [(0.44, 0), (0.39, 0.48), (0.44, 0.6)], "bronze", 8)
+        ring((x, y, 0.88), 0.34, 0.1, "goldlight", n=8)
+        dome((x, y, 0.88), (0.23, 0.23, 0.15), "light", 6, 2)
+    for s in SIDES:
+        fang(math.pi + s * 0.32, 1.08, 1.73, 0.22, "goldlight", 0.76)
 
 
 def forge():
@@ -626,14 +661,21 @@ def robotics_facility():
 
 
 def robotics_bay():
-    # Domed workshop with two side pods.
+    # A fan of upright sockets behind a recessed assembly well.
     plinth(3)
-    dome((-0.1, 0, 0.3), (0.9, 0.9, 1.05), "gold", 10, 4)
-    dome((-0.1, 0, 1.05), (0.55, 0.55, 0.5), "team", 8, 3)
-    ball((0.72, 0, 0.62), (0.26, 0.4, 0.3), "orange", 6, 4)
+    lathe((0.28, 0, 0.28), [(1.02, 0), (0.89, 0.48), (0.58, 0.66)], "gold", 10)
+    ring((0.28, 0, 0.92), 0.53, 0.12, "bronze", n=10)
+    dome((0.28, 0, 0.93), (0.32, 0.32, 0.18), "light", 8, 2)
+    for y in (-0.94, 0, 0.94):
+        x = -0.97 + 0.55 * abs(y)
+        h = 2.05 - 0.48 * abs(y)
+        lathe(
+            (x, y, 0.28), [(0.42, 0), (0.26, h - 0.72), (0.42, h - 0.28)], "bronze", 8
+        )
+        ring((x, y, h), 0.32, 0.11, "goldlight", n=8)
+        cone((x, y, h), 0.22, 0.05, "navy", 0.22, 8)
     for s in SIDES:
-        ball((0, s * 1.05, 0.7), (0.62, 0.32, 0.42), "goldlight", 8, 4)
-        fang(s * 2.2, 1.15, 1.3, 0.2, "goldlight", 0.7)
+        ball((0.8, s * 0.62, 0.69), (0.46, 0.27, 0.32), "team", 8, 4)
 
 
 def stargate():
@@ -655,12 +697,13 @@ def stargate():
 
 
 def fleet_beacon():
-    # Tall spindle threaded through shrinking rings.
+    # A suspended globe inside crossing meridians.
     plinth(3)
     lathe((0, 0, 0.3), [(0.8, 0), (0.35, 0.5), (0.2, 1.4), (0.3, 1.9)], "gold", 8)
     ring((0, 0, 0.95), 1.05, 0.15, "goldlight", n=14)
-    ring((0, 0, 1.55), 0.72, 0.14, "team", n=12)
-    gem((0, 0, 2.6), (0.36, 0.36, 0.62), "light", 6)
+    ball((0, 0, 2.12), (0.72, 0.72, 0.72), "light", 12, 6)
+    for tilt in (-0.92, 0.92):
+        ring((0, 0, 2.12), 0.82, 0.07, "team", (tilt, 0, 0.48), n=16)
     for a, x, y in around(4, 0.95, math.pi / 4):
         beam((x, y, 0.3), (x, y, 0.95), 0.12, "team")
 
@@ -691,12 +734,14 @@ def photon_cannon():
 
 
 def shield_battery():
-    # Open bowl of energy.
+    # Floating charge above a shallow three-lobed bowl.
     plinth(2)
     lathe(
         (0, 0, 0.28), [(0.4, 0), (0.75, 0.45), (0.8, 0.6), (0.55, 0.5)], "goldlight", 10
     )
-    dome((0, 0, 0.78), (0.55, 0.55, 0.3), "light", 10, 2)
+    cone((0, 0, 0.81), 0.55, 0.09, "navy", 0.53, 10)
+    ring((0, 0, 0.88), 0.43, 0.07, "light", n=10)
+    ball((0, 0, 1.36), (0.38, 0.38, 0.38), "light", 10, 5)
     for a, x, y in around(3, 0.72, math.pi):
         ball((x, y, 0.75), (0.24, 0.24, 0.4), "team", 6, 4)
 

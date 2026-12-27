@@ -65,13 +65,15 @@ def marauder():
     # Slab shoulders and two launcher fists wider than the body.
     legs(0.4, 0.75, 0.42)
     box((-0.05, 0, 1.12), (0.9, 1.15, 0.78), "armor", top=(0.8, 1.1))
-    hull([(0.5, 0), (0.35, 0.95), (-0.55, 0.95)], 1.42, 0.3, "team", 0.18)
+    # Leave a channel between the pauldrons so the helmet reads from above.
     box((-0.55, 0, 1.2), (0.4, 0.8, 0.7), "iron")
-    helmet((0.34, 0, 1.6), 0.22, "dark", "orange")
+    helmet((0.29, 0, 1.68), 0.31, "iron", "orange")
     for s in SIDES:
+        box((-0.12, s * 0.76, 1.55), (1.03, 0.78, 0.64), "team", top=(0.63, 0.72))
+        cone((-0.53, s * 0.34, 1.57), 0.2, 0.52, "iron", 0.17, 6)
         box((0.35, s * 0.88, 0.98), (1.05, 0.46, 0.52), "steel", top=(0.85, 0.85))
         cone((0.96, s * 0.88, 0.98), 0.23, 0.3, "dark", 0.23, 8, (0, HALF, 0))
-        box((0.1, s * 0.88, 1.28), (0.5, 0.3, 0.14), "hazard")
+        box((0.56, s * 0.88, 1.23), (0.18, 0.34, 0.09), "hazard")
 
 
 def reaper():
@@ -80,10 +82,13 @@ def reaper():
     box((0.05, 0, 1.12), (0.52, 0.66, 0.66), "team", top=(0.9, 1.1))
     helmet((0.2, 0, 1.62), 0.26, "steel", "orange")
     for s in SIDES:
-        beam((-0.2, s * 0.24, 1.5), (-0.95, s * 0.82, 0.95), 0.27, "armor", 0.2, 7)
-        beam((-0.93, s * 0.8, 0.96), (-1.3, s * 1.08, 0.7), 0.18, "orange", 0, 6)
-        beam((0.05, s * 0.4, 1.25), (0.5, s * 0.62, 1.0), 0.1, "armor")
-        box((0.78, s * 0.62, 1.02), (0.6, 0.13, 0.17), "dark")
+        nozzle = (-0.84, s * 0.77, 1.28)
+        beam((-0.12, s * 0.24, 1.53), nozzle, 0.32, "team", 0.24, 7)
+        beam((-0.71, s * 0.67, 1.33), nozzle, 0.27, "iron", 0.26, 7)
+        beam(nozzle, (-1.2, s * 1.03, 1.12), 0.19, "orange", 0, 6)
+        ball((0.04, s * 0.4, 1.32), (0.23, 0.2, 0.2), "iron", 6, 4)
+        beam((0.05, s * 0.4, 1.25), (0.52, s * 0.62, 1.12), 0.14, "armor")
+        box((0.78, s * 0.62, 1.19), (0.7, 0.18, 0.21), "iron")
 
 
 def ghost():
@@ -286,7 +291,7 @@ def viking_fighter():
 
 
 def viking_assault():
-    # The same fighter standing up: wings raised, gatling arms forward.
+    # Fold the wings against upright twin engines in walker mode.
     for s in SIDES:
         tube(
             [(0, s * 0.35, 1.1), (-0.35, s * 0.5, 0.6), (0.1, s * 0.52, 0.08)],
@@ -295,10 +300,15 @@ def viking_assault():
         )
         box((0.2, s * 0.52, 0.09), (0.7, 0.36, 0.18), "dark")
         wing(
-            [(0.1, s * 0.3, 1.5), (-0.35, s * 1.15, 2.1), (-0.85, s * 0.4, 1.5)],
+            [(-0.15, s * 0.6, 1.48), (-0.72, s * 1.09, 1.98), (-0.85, s * 0.48, 1.36)],
             0.12,
             "team",
         )
+        box((-0.32, s * 0.52, 1.67), (0.67, 0.57, 0.79), "team", top=(0.87, 0.9))
+        cone((-0.34, s * 0.52, 2.08), 0.25, 0.18, "iron", 0.22, 8)
+        cone((-0.34, s * 0.52, 2.17), 0.14, 0.04, "orange", 0.14, 8)
+        # Hinge ties the folded wing and gun pod into the fuselage.
+        beam((-0.14, s * 0.23, 1.38), (-0.14, s * 0.77, 1.38), 0.29, "iron", 0.24, 6)
         beam((-0.1, s * 0.72, 1.2), (0.7, s * 0.72, 1.1), 0.22, "steel", None, 7)
         beam((0.65, s * 0.72, 1.1), (1.25, s * 0.72, 1.05), 0.13, "dark", None, 6)
     hull([(0.75, 0), (0.3, 0.32), (-0.55, 0.38)], 1.05, 0.55, "armor", 0.2)
@@ -356,15 +366,15 @@ def liberator_ag():
 
 
 def raven():
-    # Flying wing with a pale radar dish and two sensor booms.
+    # Long swept sensor vanes flank a compact radar dish.
     hull(
         [
             (0.75, 0),
             (0.45, 0.35),
-            (-0.35, 1.45),
-            (-0.75, 1.5),
-            (-0.5, 0.45),
-            (-0.8, 0),
+            (-0.92, 1.17),
+            (-1.46, 1.2),
+            (-0.52, 0.36),
+            (-0.72, 0),
         ],
         0.38,
         0.2,
@@ -372,10 +382,11 @@ def raven():
         0.12,
     )
     hull([(0.95, 0), (0.55, 0.26), (-0.6, 0.24)], 0.3, 0.42, "armor", 0.2)
-    lathe((-0.1, 0, 0.78), [(0.12, -0.1), (0.52, 0.08), (0.42, 0.16)], "white", 10)
+    lathe((-0.1, 0, 0.78), [(0.12, -0.1), (0.36, 0.08), (0.29, 0.16)], "steel", 10)
     gem((-0.1, 0, 1.02), (0.16, 0.16, 0.16), "light")
     for s in SIDES:
-        beam((0.3, s * 0.42, 0.48), (1.35, s * 0.36, 0.44), 0.05, "steel")
+        beam((-0.65, s * 0.45, 0.55), (0.55, s * 0.4, 0.55), 0.18, "iron", 0.13, 6)
+        beam((0.3, s * 0.42, 0.48), (1.35, s * 0.36, 0.44), 0.06, "steel")
         gem((1.38, s * 0.36, 0.44), (0.12, 0.1, 0.1), "light")
 
 
@@ -481,6 +492,10 @@ def command_center(kind=None):
     lathe((0, 0, 0.24), [(2.05, 0), (2.1, 0.45), (1.6, 1.05)], "armor", 8)
     lathe((0, 0, 1.28), [(1.62, 0), (1.35, 0.42)], "team", 8)
     lathe((0, 0, 1.68), [(1.05, 0), (0.95, 0.3)], "steel", 8)
+    # Raised landing struts break up the sloping hull without filling the corners.
+    for a, x, y in around(4, 1.65, math.pi / 4):
+        box((x, y, 0.92), (0.94, 0.65, 1.36), "iron", (0, 0, a), (0.8, 0.85))
+        box((x, y, 1.64), (0.69, 0.48, 0.18), "team", (0, 0, a), (0.8, 0.85))
     box((2.05, 0, 0.6), (0.7, 1.1, 0.7), "dark", top=(0.6, 0.85))
     for y in (-0.42, 0.42):
         box((2.3, y, 0.95), (0.3, 0.14, 0.1), "hazard")
@@ -490,16 +505,18 @@ def command_center(kind=None):
             box((-0.75, s * 0.6, 2.05), (0.5, 0.3, 0.24), "iron")
     elif kind == "orbital":
         # Large tilted dish on a mast.
-        cone((-0.1, 0, 2.2), 0.3, 0.7, "iron", 0.18, 6)
+        cone((-0.46, 0, 2.39), 0.34, 0.94, "iron", 0.22, 6)
+        tilt = (0, 0.55, 0.85)
         lathe(
-            (0.05, 0, 2.75),
-            [(0.12, -0.12), (0.85, 0.22), (1.1, 0.5), (0.95, 0.46), (0, 0.08)],
-            "white",
-            10,
-            (0, 0.55, 0),
+            (-0.38, 0, 2.8),
+            [(0.18, -0.14), (0.88, 0.14), (1.1, 0.4), (0.95, 0.4), (0, 0.02)],
+            "iron",
+            12,
+            tilt,
         )
-        beam((0.1, 0, 2.8), (0.55, 0, 3.5), 0.05, "steel")
-        gem((0.58, 0, 3.55), (0.15, 0.15, 0.18), "light")
+        ring((-0.24, 0.16, 3.14), 1.03, 0.09, "steel", tilt)
+        beam((-0.38, 0, 2.8), (-0.03, 0.4, 3.66), 0.08, "steel")
+        gem((-0.03, 0.4, 3.66), (0.2, 0.2, 0.2), "light")
     else:
         # Armored collar and an oversized twin-gun turret.
         ring((0, 0, 1.55), 1.62, 0.22, "iron", n=8)
@@ -550,16 +567,30 @@ def starport():
     # Round landing deck with beacon lights and a control tower.
     foundation(3)
     box((0, 0, 0.6), (2.3, 2.3, 0.85), "armor", top=(0.9, 0.9))
-    lathe((0.2, 0, 1.02), [(1.05, 0), (1.15, 0.22), (1.05, 0.3)], "steel", 12)
-    cone((0.2, 0, 1.34), 0.86, 0.06, "team", 0.86, 12)
-    box((0.2, 0, 1.39), (0.95, 0.16, 0.05), "white")
-    for s in SIDES:
-        box((0.2 + s * 0.42, 0, 1.39), (0.14, 0.8, 0.05), "white")
-    box((-0.98, 0.85, 1.3), (0.6, 0.6, 1.6), "armor", top=(0.8, 0.8))
-    box((-0.95, 0.85, 2.05), (0.66, 0.66, 0.24), "glass")
-    for a, x, y in around(4, 1.12, math.pi / 4):
+    lathe((0, 0, 1.0), [(1.08, 0), (1.18, 0.21), (1.08, 0.34)], "team", 16)
+    cone((0, 0, 1.36), 0.95, 0.08, "iron", 0.95, 16)
+    ring((0, 0, 1.4), 0.85, 0.05, "hazard", n=16)
+    # One continuous H: overlapping white boxes produced coplanar faces at the joins.
+    hull(
+        [
+            (0.46, 0.49),
+            (0.28, 0.49),
+            (0.28, 0.09),
+            (-0.28, 0.09),
+            (-0.28, 0.49),
+            (-0.46, 0.49),
+        ],
+        1.39,
+        0.05,
+        "white",
+    )
+    box((-1.07, 1.07, 1.18), (0.58, 0.58, 1.5), "iron", top=(0.8, 0.8))
+    box((-1.07, 1.07, 1.93), (0.58, 0.58, 0.22), "glass")
+    box((-1.07, 1.07, 2.07), (0.64, 0.64, 0.12), "steel", top=(0.8, 0.8))
+    for a, x, y in around(4, 1.08, math.pi / 4):
         if not (x < 0 < y):
-            gem((0.2 + x, y, 1.42), (0.13, 0.13, 0.18), "orange")
+            box((x, y, 1.28), (0.54, 0.26, 0.26), "iron", (0, 0, a))
+            gem((x, y, 1.44), (0.13, 0.13, 0.18), "orange")
 
 
 def engineering_bay():
@@ -600,14 +631,17 @@ def armory():
 
 
 def fusion_core():
-    # Exposed blue reactor held by four pylons.
+    # Four hot chambers around a central hub, taller at the rear.
     foundation(3)
-    lathe((0, 0, 0.2), [(1.25, 0), (1.05, 0.5)], "armor", 8)
-    ball((0, 0, 1.15), (0.68, 0.68, 0.72), "light", 10, 6)
-    ring((0, 0, 1.15), 0.86, 0.12, "steel", n=12)
-    for a, x, y in around(4, 1.05, math.pi / 4):
-        box((x, y, 1.0), (0.4, 0.5, 1.6), "team", (0, 0, a), (0.55, 0.7), -0.1)
-        box((x * 0.8, y * 0.8, 1.85), (0.55, 0.26, 0.16), "iron", (0, 0, a))
+    lathe((0, 0, 0.2), [(1.24, 0), (1.1, 0.5)], "armor", 8)
+    cone((0, 0, 0.93), 0.46, 0.65, "iron", 0.38, 8)
+    dome((0, 0, 1.24), (0.25, 0.25, 0.14), "glass", 8, 2)
+    for _, x, y in around(4, 0.91, math.pi / 4):
+        z = 1.36 if x < 0 else 1.02
+        lathe((x, y, 0.2), [(0.59, 0), (0.53, z - 0.36), (0.58, z - 0.2)], "team", 8)
+        cone((x, y, z + 0.22), 0.46, 0.48, "orange", 0.46, 8)
+        cone((x, y, z + 0.54), 0.57, 0.2, "iron", 0.5, 8)
+        ring((x, y, z + 0.64), 0.33, 0.07, "armor", n=8)
 
 
 def ghost_academy():
@@ -618,7 +652,14 @@ def ghost_academy():
     dome((0.3, 0, 1.3), (0.4, 0.4, 0.26), "light", 8, 2)
     for y, h in ((-0.75, 1.5), (0, 2.2), (0.75, 1.5)):
         box((-0.8, y, 1.1), (0.4, 0.4, 0.5), "armor", top=(0.6, 0.6))
-        beam((-0.8, y, 1.3), (-0.8, y, 1.0 + h), 0.12, "white", 0.02)
+        box(
+            (-0.8, y, 1.28 + h / 2),
+            (0.54, 0.46, h),
+            "dark",
+            top=(0.5, 0.62),
+            shift=0.28,
+        )
+        beam((-0.54, y, 1.35), (-0.38, y, 1.2 + h), 0.07, "orange", 0.04)
 
 
 def bunker():
