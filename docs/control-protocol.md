@@ -192,14 +192,19 @@ so seeking to any timestamp only fetches that chunk. It is served with
 (`SC2C` v2 binary columnar format, 100% lossless at 3-decimal / 4-decimal
 facing precision):
 
-- **Header:** magic `SC2C`, format version `2`, flags `0`, `chunk_index`,
+- **Header:** magic `SC2C`, format version `2`, flags (bit 0 enables spell metadata; otherwise zero), `chunk_index`,
   `start_loop`, `end_loop`, `num_frames`, `num_streams` (`26`), and 26 varint
   stream lengths followed by the concatenated streams.
 - **Tables (`S0..S3`):** chunk-local interned UTF-8 strings, products,
   abilities, and delta-encoded uint64 unit tags (decoded via `BigInt` in JS so
   tags above `2^53` stay exact decimal strings).
 - **Per-frame metadata (`S4`):** delta-encoded `frame_id` / `game_loop`,
-  availability/change flags, optional `details_error`, and omission counts.
+  availability/change flags, optional effect replacement, optional `details_error`,
+  and omission counts. With header bit 0, frame flag 64 replaces the full
+  effect list (initially empty): unsigned varint count, then per position
+  unsigned varint kind, signed varint owner and three signed milliscale
+  varints (x, y, radius). Count zero clears the list; no replacement carries
+  the previous list within that chunk.
 - **Units (`S5..S16`):** field-level columnar diffs (`u_del`, `u_add`,
   `u_upd_id`, `u_upd_mask`, `u_dx`, `u_dy`, `u_dz`, `u_df`, `u_dhp`, `u_dbp`,
   `u_dcd`, `u_other`) with 2nd-order velocity deltas for `x`/`y` and linear
@@ -215,7 +220,13 @@ facing precision):
   with XOR byte diffs against the previous frame's mask thereafter.
 
 Saved clips (`version: 2`) continue to embed a single `compact-v1` JSON chunk
-sliced from the decoded binary timeline chunks.
+sliced from the decoded binary timeline chunks. Each decoded frame and new
+clip frame has `effects: [[kind, owner, x, y, radius], ...]`; missing in older
+clips means no annotations. Kinds `6` (Scanner Sweep), `8` (Liberator
+Defender Mode targeting), and `9` (Liberator Defender Mode active) use raw SC2
+`EffectId` numbers; `135` is reserved for visible Force Field units, excluded
+from normal unit rows and inspection. Zero radius means SC2 supplied no
+positive radius, not a measured zero.
 
 Unit rows have 12 elements:
 

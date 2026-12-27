@@ -21,7 +21,12 @@ from .capture import Sample
 from .errors import MissingSC2BuildError, ProcessingTimeoutError, SC2EngineError
 from .production import Activity, Catalog, capture_activity
 from .replay_data import Participant, ReplayData, load_replay, read_mpq_file
-from .scene import capture_observation_scene, capture_terrain
+from .scene import (
+    FORCE_FIELD,
+    ObserverEffectTracker,
+    capture_observation_scene,
+    capture_terrain,
+)
 from .units import UnitScene, capture_units
 
 
@@ -75,6 +80,8 @@ class SC2Adapter:
         self.replay_data = None
         self.catalog = None
         self.participant_ids = ()
+        self._force_field_owners: dict[int, int] = {}
+        self._effect_tracker: ObserverEffectTracker | None = None
         self.activity_error = None
         self._activity_error_logged = False
         self._inspection_error_logged = False
@@ -300,9 +307,21 @@ class SC2Adapter:
         except Exception:
             logging.getLogger(__name__).exception("Tactical terrain unavailable")
             self.scene_error = "Tactical terrain could not be decoded"
+        hints = getattr(self.replay_data, "effect_hints", None)
+        self._force_field_owners = dict(hints.force_field_owners) if hints else {}
+        self._effect_tracker = (
+            ObserverEffectTracker(hints, self.catalog) if self.player == 0 else None
+        )
 
     @staticmethod
-    def _analyze_observation(raw, catalog, participant_ids, terrain, activity_error):
+    def _analyze_observation(
+        raw,
+        catalog,
+        participant_ids,
+        terrain,
+        activity_error,
+        force_field_owners=None,
+    ):
         activity = units = scene = None
         activity_exc = units_exc = scene_exc = None
         raw_units = raw.raw_data.units
@@ -312,6 +331,7 @@ class SC2Adapter:
             if u.tag and u.display_type == raw_pb2.Visible and not u.is_blip
         }
         ordered_visible = sorted(visible_map.items())
+        ordinary = [(t, u) for t, u in ordered_visible if u.unit_type != FORCE_FIELD]
         if catalog is None:
             activity = Activity(
                 available=False, error=activity_error or "Game data unavailable"
@@ -326,7 +346,7 @@ class SC2Adapter:
                     raw_units,
                     catalog,
                     participant_ids,
-                    ordered_visible=ordered_visible,
+                    ordered_visible=ordinary,
                 )
             except Exception as exc:
                 activity_exc = exc
@@ -339,7 +359,7 @@ class SC2Adapter:
                     catalog,
                     participant_ids,
                     visible_map=visible_map,
-                    ordered_visible=ordered_visible,
+                    ordered_visible=ordinary,
                 )
             except Exception as exc:
                 units_exc = exc
@@ -354,10 +374,19 @@ class SC2Adapter:
                     terrain,
                     visible_map=visible_map,
                     ordered_visible=ordered_visible,
+                    force_field_owners=force_field_owners,
                 )
             except Exception as exc:
                 scene_exc = exc
-        return activity, activity_exc, units, units_exc, scene, scene_exc
+        return (
+            activity,
+            activity_exc,
+            units,
+            units_exc,
+            scene,
+            scene_exc,
+            ordered_visible,
+        )
 
     async def observe(self):
         response = await self.request(observation=pb.RequestObservation())
@@ -376,6 +405,7 @@ class SC2Adapter:
             units_exc,
             scene,
             scene_exc,
+            ordered_visible,
         ) = await asyncio.to_thread(
             self._analyze_observation,
             raw,
@@ -383,6 +413,7 @@ class SC2Adapter:
             self.participant_ids,
             self.terrain,
             self.activity_error,
+            self._force_field_owners,
         )
         if activity_exc is None:
             if self.catalog is not None:
@@ -411,6 +442,13 @@ class SC2Adapter:
                         "Tactical scene capture failed", exc_info=scene_exc
                     )
                 self.scene_error = "Tactical scene capture unavailable"
+        if scene is not None and self._effect_tracker is not None:
+            scene = replace(
+                scene,
+                effects=self._effect_tracker.update(
+                    raw.game_loop, ordered_visible, scene.effects
+                ),
+            )
         return replace(
             sample,
             activity=activity,

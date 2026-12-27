@@ -87,7 +87,8 @@ any cached or currently processing match concurrently.
 
 Playback supports scrubbing forward and backward across all buffered chunks,
 skip ±10s (`←`/`→`), previous/next capture (`,`/`.`), pause (`Space`), and
-speeds from `0.25×` to `16×`. Use `--bake-step` (`1, 2, 4, 8, 16`; default `8`)
+speeds from `0.25×` to `16×`, plus an **Effects** toggle for Force Fields,
+Scanner Sweeps, and Liberator target zones. Use `--bake-step` (`1, 2, 4, 8, 16`; default `8`)
 and `--timeline-cache-mb` (default `500`) to tune capture density and cache
 size. Open the **Controls** panel in the viewer for keyboard shortcuts, or run
 `uv run sc2-remote-viewer <command> --help` for all CLI options.

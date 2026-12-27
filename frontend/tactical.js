@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectLayer } from './effects.js';
 import { FiringPulses } from './firing-pulses.js';
 import { decalGeometry, decalMaterial } from './ground-decals.js';
 import { groundBackdrop, groundSurface } from './ground-surface.js';
@@ -83,6 +84,12 @@ export class TacticalView {
       );
     });
     $('scene-reset').onclick = () => this.reset();
+    this.showEffects = $('show-effects');
+    if (this.showEffects) {
+      this.showEffects.onchange = () => {
+        this.instancesDirty = this.renderDirty = true;
+      };
+    }
     // The usage hint has done its job after the first pan, zoom or click.
     this.usageHint = $('scene-hover').textContent;
     const dismiss = () => {
@@ -405,6 +412,7 @@ export class TacticalView {
     this.terrainMesh = new THREE.Mesh(geometry, this.material);
     this.terrainMesh.receiveShadow = true;
     this.root.add(this.terrainMesh);
+    this.effects = new EffectLayer(this.root, data, w, h);
     const cutoutShape = (size) => {
       const outline = new THREE.Shape();
       clippedFootprint(size).forEach(([x, y], i) => {
@@ -1135,6 +1143,14 @@ export class TacticalView {
       }
       this._rowsByTag = null;
       this.firing.update(packet, now, this.rangedTypes, this.players);
+      const loop = allow
+        ? a.game_loop + fraction * (b.game_loop - a.game_loop)
+        : packet.game_loop;
+      this.effects.update(
+        this.showEffects?.checked !== false ? packet.effects : null,
+        loop,
+        this.players,
+      );
       if (this.mapFrame !== packet.frame_id) {
         this.mapFrame = packet.frame_id;
         const creepData = packet.creepData;

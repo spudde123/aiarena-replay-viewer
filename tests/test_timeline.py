@@ -14,6 +14,7 @@ from sc2_remote_viewer.codec import (
     CHUNK_MAGIC,
     EncodedChunk,
     decode_binary_chunk,
+    slice_compact_frames,
 )
 from sc2_remote_viewer.demo import DEMO_REPLAY, demo_sample, demo_terrain
 from sc2_remote_viewer.production import (
@@ -481,11 +482,19 @@ def test_binary_chunk_round_trips_edge_cases_and_matches_js_decoder():
     )
 
     builder = ChunkBuilder(type_names=type_names)
+    zones = ((6, 1, 25.125, 23.75, 0), (135, 16, 8, 6, 1.5))
+    s1 = replace(s1, scene=replace(s1.scene, effects=zones))
+    s2 = replace(s2, scene=replace(s2.scene, effects=zones))
     for fid, s in enumerate((s0, s1, s2, s3), 1):
         builder.add(fid, s)
     encoded = builder.finish(7)
     decoded = decode_binary_chunk(encoded.payload, type_names=type_names)
     assert decoded["index"] == 7
+    expected = [list(row) for row in zones]
+    assert [f["effects"] for f in decoded["frames"]] == [[], expected, expected, []]
+    # Start on an unchanged frame; the clip cannot rely on its predecessor.
+    clipped = slice_compact_frames([decoded], 26, 34, 4)
+    assert [f["effects"] for f in clipped] == [expected, []]
     assert decoded["start_loop"] == 10 and decoded["end_loop"] == 34
     frames = decode_chunk_frames(encoded, type_names=type_names)
     assert frames[0]["activity"] is None
@@ -537,6 +546,7 @@ const out = decoded.frames.map((f) => ({
   units: f.units,
   creep: f.creep ? Array.from(f.creep._decoded) : null,
   creep_available: f.creep_available,
+  effects: f.effects,
   activity: f.activity,
   details: [...f.detailsByTag.values()].map((item) =>
     expandDetail(item, f.unitsByTag.get(item[0]) || null, typeNames, f.unitsByTag)
@@ -560,6 +570,7 @@ process.stdout.write(JSON.stringify({ index: decoded.index, start_loop: decoded.
             assert js_f["frame_id"] == py_f["frame_id"]
             assert js_f["game_loop"] == py_f["game_loop"]
             assert js_f["units"] == py_f["units"]
+            assert js_f["effects"] == decoded["frames"][js_f["frame_id"] - 1]["effects"]
             assert js_f["activity"] == py_f["activity"]
             assert js_f["details"] == py_f["details"]
             assert js_f["creep_available"] == py_f["creep_available"]

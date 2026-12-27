@@ -44,6 +44,125 @@ async def test_engine_launch_and_rosetta_preload_scope(tmp_path, monkeypatch, ro
     assert not Path(adapter.temp.name).exists()
 
 
+def test_replay_archive_parses_force_field_owners_and_spell_commands():
+    from sc2_remote_viewer.replay_data import (
+        ScanCommand,
+        parse_game_effect_commands,
+        parse_tracker,
+    )
+
+    tracker = parse_tracker(
+        [
+            {
+                "_event": "NNet.Replay.Tracker.SPlayerSetupEvent",
+                "_gameloop": 0,
+                "m_playerId": 1,
+                "m_slotId": 0,
+                "m_userId": 0,
+            },
+            {
+                "_event": "NNet.Replay.Tracker.SUnitBornEvent",
+                "_gameloop": 1,
+                "m_unitTagIndex": 235,
+                "m_unitTagRecycle": 1,
+                "m_unitTypeName": b"Sentry",
+                "m_upkeepPlayerId": 1,
+            },
+            {
+                "_event": "NNet.Replay.Tracker.SUnitBornEvent",
+                "_gameloop": 171,
+                "m_unitTagIndex": 244,
+                "m_unitTagRecycle": 1,
+                "m_unitTypeName": b"ForceField",
+                "m_upkeepPlayerId": 0,
+                "m_creatorUnitTagIndex": 235,
+                "m_creatorUnitTagRecycle": 1,
+            },
+            {
+                "_event": "NNet.Replay.Tracker.SUnitBornEvent",
+                "_gameloop": 1,
+                "m_unitTagIndex": 237,
+                "m_unitTagRecycle": 1,
+                "m_unitTypeName": b"Liberator",
+                "m_upkeepPlayerId": 1,
+            },
+            {
+                "_event": "NNet.Replay.Tracker.SUnitTypeChangeEvent",
+                "_gameloop": 130,
+                "m_unitTagIndex": 237,
+                "m_unitTagRecycle": 1,
+                "m_unitTypeName": b"LiberatorAG",
+            },
+        ]
+    )
+    ff_low = (244 << 18) | 1
+    lib_low = (237 << 18) | 1
+    oc_low = (233 << 18) | 1
+    assert dict(tracker.force_field_owners) == {ff_low: 1}
+    assert dict(tracker.liberator_morphs) == {lib_low: (130,)}
+
+    scans, libs = parse_game_effect_commands(
+        [
+            {
+                "_event": "NNet.Game.SSelectionDeltaEvent",
+                "_gameloop": 60,
+                "_userid": {"m_userId": 0},
+                "m_controlGroupId": 10,
+                "m_delta": {"m_removeMask": {"None": None}, "m_addUnitTags": [oc_low]},
+            },
+            {
+                "_event": "NNet.Game.SControlGroupUpdateEvent",
+                "_gameloop": 61,
+                "_userid": {"m_userId": 0},
+                "m_controlGroupIndex": 4,
+                "m_controlGroupUpdate": 0,
+            },
+            {
+                "_event": "NNet.Game.SSelectionDeltaEvent",
+                "_gameloop": 62,
+                "_userid": {"m_userId": 0},
+                "m_controlGroupId": 10,
+                "m_delta": {
+                    "m_removeMask": {"ZeroIndices": []},
+                    "m_addUnitTags": [lib_low],
+                },
+            },
+            {
+                "_event": "NNet.Game.SCmdEvent",
+                "_gameloop": 128,
+                "_userid": {"m_userId": 0},
+                "m_abil": {"m_abilLink": 615, "m_abilCmdIndex": 0},
+                "m_data": {"TargetPoint": {"x": 102 * 4096, "y": 84 * 4096}},
+            },
+            {
+                "_event": "NNet.Game.SCmdUpdateTargetPointEvent",
+                "_gameloop": 129,
+                "_userid": {"m_userId": 0},
+                "m_target": {"x": 103 * 4096, "y": 85 * 4096},
+            },
+            {
+                "_event": "NNet.Game.SControlGroupUpdateEvent",
+                "_gameloop": 140,
+                "_userid": {"m_userId": 0},
+                "m_controlGroupIndex": 4,
+                "m_controlGroupUpdate": 2,
+            },
+            {
+                "_event": "NNet.Game.SCmdEvent",
+                "_gameloop": 141,
+                "_userid": {"m_userId": 0},
+                "m_abil": {"m_abilLink": 139, "m_abilCmdIndex": 0},
+                "m_data": {"TargetPoint": {"x": 99 * 4096, "y": 87 * 4096}},
+            },
+        ],
+        {0: 1},
+        scan_link=139,
+        liberator_link=615,
+    )
+    assert scans == (ScanCommand(141, 1, 99.0, 87.0, (oc_low,)),)
+    assert dict(libs) == {lib_low: ((128, 102.0, 84.0), (129, 103.0, 85.0))}
+
+
 async def test_missing_metadata_fails_before_launch(tmp_path, monkeypatch):
     from unittest.mock import Mock
 

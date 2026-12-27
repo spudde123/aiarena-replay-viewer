@@ -1,5 +1,7 @@
 """Immutable, protocol-matched replay timelines. Call load_replay off the event loop."""
 
+import logging
+import math
 from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
@@ -8,6 +10,13 @@ import mpyq
 from s2protocol import versions
 
 CATEGORIES = ("Army", "Economy", "Technology")
+# Build-verified replay.game.events m_abilLink values (m_abilCmdIndex == 0).
+# Only verified builds decode spell commands from game.events; other builds
+# still keep Force Fields and live-observed LiberatorAG deployment orders.
+GAME_EVENT_ABILITY_LINKS: dict[int, tuple[int, int]] = {
+    75689: (139, 615),  # (ScannerSweep, LiberatorAGTarget)
+}
+log = logging.getLogger(__name__)
 
 
 def text(value, limit=256):
@@ -143,16 +152,148 @@ class Chat:
 
 
 @dataclass(frozen=True)
+class ScanCommand:
+    loop: int
+    owner: int
+    x: float
+    y: float
+    selected: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReplayEffectHints:
+    # Low 32-bit unit tag -> creator player ID (from tracker SUnitBornEvent).
+    force_field_owners: tuple[tuple[int, int], ...] = ()
+    # Low 32-bit unit tag -> sorted morph loops into LiberatorAG.
+    liberator_morphs: tuple[tuple[int, tuple[int, ...]], ...] = ()
+    # Verified Scanner Sweep commands from replay.game.events.
+    scan_commands: tuple[ScanCommand, ...] = ()
+    # Low 32-bit unit tag -> sorted (loop, x, y) LiberatorAG target commands.
+    liberator_commands: tuple[
+        tuple[int, tuple[tuple[int, float, float], ...]], ...
+    ] = ()
+
+
+@dataclass(frozen=True)
 class Tracker:
     players: tuple[PlayerTimeline, ...] = ()
     deaths: tuple[Death, ...] = ()
     # (protocol player ID, lobby slot ID, message user ID)
     setups: tuple[tuple[int, int, int | None], ...] = ()
     deaths_available: bool = True
+    force_field_owners: tuple[tuple[int, int], ...] = ()
+    liberator_morphs: tuple[tuple[int, tuple[int, ...]], ...] = ()
+
+
+def _low_tag(index: int, recycle: int) -> int:
+    return (index << 18) | recycle
+
+
+def _apply_selection_delta(current: list[int], delta: dict) -> list[int]:
+    rm = delta.get("m_removeMask") or {}
+    if "ZeroIndices" in rm:
+        keep = set(rm["ZeroIndices"])
+        current = [tag for i, tag in enumerate(current) if i in keep]
+    elif "OneIndices" in rm:
+        drop = set(rm["OneIndices"])
+        current = [tag for i, tag in enumerate(current) if i not in drop]
+    elif "Mask" in rm:
+        nbits, mask = rm["Mask"]
+        if isinstance(mask, (bytes, bytearray)):
+            mask = int.from_bytes(mask, "big")
+        current = [
+            tag
+            for i, tag in enumerate(current)
+            if i >= nbits or not ((mask >> (nbits - 1 - i)) & 1)
+        ]
+    return current + list(delta.get("m_addUnitTags") or ())
+
+
+def parse_game_effect_commands(
+    events,
+    users: dict[int, int],
+    *,
+    scan_link: int,
+    liberator_link: int,
+) -> tuple[
+    tuple[ScanCommand, ...],
+    tuple[tuple[int, tuple[tuple[int, float, float], ...]], ...],
+]:
+    groups: dict[int, dict[int, list[int]]] = {}
+    last_abil: dict[int, tuple[int | None, int | None]] = {}
+    scan_commands: list[ScanCommand] = []
+    liberator_commands: dict[int, list[tuple[int, float, float]]] = {}
+
+    for event in events:
+        kind = event["_event"].rsplit(".", 1)[-1]
+        uid = (event.get("_userid") or {}).get("m_userId")
+        if uid is None:
+            continue
+        loop = event["_gameloop"]
+        if kind == "SSelectionDeltaEvent":
+            cg = event["m_controlGroupId"]
+            user_groups = groups.setdefault(uid, {})
+            user_groups[cg] = _apply_selection_delta(
+                user_groups.get(cg, []), event["m_delta"]
+            )
+        elif kind == "SControlGroupUpdateEvent":
+            idx = event["m_controlGroupIndex"]
+            upd = event["m_controlGroupUpdate"]
+            user_groups = groups.setdefault(uid, {})
+            active = user_groups.get(10, [])
+            if upd in (3, 4):  # SetAndSteal / AddAndSteal
+                stolen = set(active)
+                for k in range(10):
+                    if k != idx and k in user_groups:
+                        user_groups[k] = [t for t in user_groups[k] if t not in stolen]
+            if upd in (0, 3):  # Set
+                user_groups[idx] = list(active)
+            elif upd in (1, 4):  # Append
+                target_group = user_groups.setdefault(idx, [])
+                existing = set(target_group)
+                target_group.extend(t for t in active if t not in existing)
+            elif upd == 2:  # Recall
+                user_groups[10] = list(user_groups.get(idx, []))
+            elif upd == 5:  # Clear
+                user_groups[idx] = []
+        elif kind in ("SCmdEvent", "SCmdUpdateTargetPointEvent"):
+            if kind == "SCmdEvent":
+                ab = event.get("m_abil") or {}
+                link = ab.get("m_abilLink")
+                cmd_index = ab.get("m_abilCmdIndex")
+                last_abil[uid] = (link, cmd_index)
+                point = (event.get("m_data") or {}).get("TargetPoint")
+            else:
+                point = event.get("m_target")
+                link, cmd_index = last_abil.get(uid, (None, None))
+            if not (point and cmd_index == 0 and link in (scan_link, liberator_link)):
+                continue
+            x, y = point["x"] / 4096, point["y"] / 4096
+            if not (math.isfinite(x) and math.isfinite(y)):
+                continue
+            active = tuple(groups.get(uid, {}).get(10, ()))
+            if link == scan_link:
+                owner = users.get(uid)
+                if owner:
+                    scan_commands.append(
+                        ScanCommand(loop, owner, round(x, 3), round(y, 3), active)
+                    )
+            else:
+                for tag in active:
+                    liberator_commands.setdefault(tag, []).append(
+                        (loop, round(x, 3), round(y, 3))
+                    )
+
+    return (
+        tuple(scan_commands),
+        tuple((t, tuple(cmds)) for t, cmds in sorted(liberator_commands.items())),
+    )
 
 
 def parse_tracker(events) -> Tracker:
     samples, units, deaths, setups = {}, {}, [], []
+    force_field_owners: dict[int, int] = {}
+    liberator_morphs: dict[int, list[int]] = {}
     deaths_available = True
     priorities = {
         "SUnitBornEvent": 0,
@@ -179,14 +320,22 @@ def parse_tracker(events) -> Tracker:
             elif kind in priorities:
                 key = (event["m_unitTagIndex"], event["m_unitTagRecycle"])
                 if kind in {"SUnitBornEvent", "SUnitInitEvent"}:
-                    units[key] = (
-                        event["m_upkeepPlayerId"],
-                        text(event["m_unitTypeName"], 128),
-                    )
+                    name = text(event["m_unitTypeName"], 128)
+                    units[key] = (event["m_upkeepPlayerId"], name)
+                    if kind == "SUnitBornEvent" and name == "ForceField":
+                        c_idx = event.get("m_creatorUnitTagIndex")
+                        c_rec = event.get("m_creatorUnitTagRecycle")
+                        if c_idx is not None and c_rec is not None:
+                            creator = units.get((c_idx, c_rec))
+                            if creator and creator[0] > 0:
+                                force_field_owners[_low_tag(*key)] = creator[0]
                 elif key not in units:
                     deaths_available = False  # incomplete lifecycle != known empty
                 elif kind == "SUnitTypeChangeEvent":
-                    units[key] = (units[key][0], text(event["m_unitTypeName"], 128))
+                    new_name = text(event["m_unitTypeName"], 128)
+                    units[key] = (units[key][0], new_name)
+                    if new_name == "LiberatorAG":
+                        liberator_morphs.setdefault(_low_tag(*key), []).append(loop)
                 elif kind == "SUnitOwnerChangeEvent":
                     units[key] = (event["m_upkeepPlayerId"], units[key][1])
                 elif kind == "SUnitDiedEvent":
@@ -196,7 +345,14 @@ def parse_tracker(events) -> Tracker:
     timelines = tuple(
         PlayerTimeline(pid, tuple(values)) for pid, values in sorted(samples.items())
     )
-    return Tracker(timelines, tuple(deaths), tuple(setups), deaths_available)
+    return Tracker(
+        timelines,
+        tuple(deaths),
+        tuple(setups),
+        deaths_available,
+        tuple(sorted(force_field_owners.items())),
+        tuple((tag, tuple(loops)) for tag, loops in sorted(liberator_morphs.items())),
+    )
 
 
 def participants_from_details(details, tracker, authoritative=()):
@@ -253,6 +409,7 @@ class ReplayData:
     tracker: Tracker | None = None
     chat: tuple[Chat, ...] | None = None
     error: str | None = None
+    effect_hints: ReplayEffectHints | None = None
     _participant_ids: frozenset[int] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
@@ -365,6 +522,37 @@ def load_replay(path: Path, participants=()) -> ReplayData:
                     )
                 )
             chat = tuple(chat_items)
+        effect_hints = None
+        if tracker is not None:
+            users = {user: pid for pid, _, user in tracker.setups if user is not None}
+            scan_commands: tuple[ScanCommand, ...] = ()
+            liberator_commands: tuple[
+                tuple[int, tuple[tuple[int, float, float], ...]], ...
+            ] = ()
+            links = GAME_EVENT_ABILITY_LINKS.get(build)
+            if links is not None:
+                try:
+                    game_bytes = read_mpq_file(
+                        archive, "replay.game.events", 64 * 1024 * 1024, "Game events"
+                    )
+                    if game_bytes is not None:
+                        scan_commands, liberator_commands = parse_game_effect_commands(
+                            protocol.decode_replay_game_events(game_bytes),
+                            users,
+                            scan_link=links[0],
+                            liberator_link=links[1],
+                        )
+                except Exception:
+                    log.warning(
+                        "Could not decode replay.game.events for effect hints",
+                        exc_info=True,
+                    )
+            effect_hints = ReplayEffectHints(
+                tracker.force_field_owners,
+                tracker.liberator_morphs,
+                scan_commands,
+                liberator_commands,
+            )
         return ReplayData(
             path.name,
             text(details.get("m_title")),
@@ -374,4 +562,5 @@ def load_replay(path: Path, participants=()) -> ReplayData:
             tracker,
             chat,
             "Tracker data is unavailable for this replay" if tracker is None else None,
+            effect_hints,
         )

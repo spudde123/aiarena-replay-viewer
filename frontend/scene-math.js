@@ -558,6 +558,7 @@ export function terrainGeometry(bytes, width, height, scale, offset) {
       }
     }
   }
+  const topOffsets = new Uint32Array(width * height);
   const positions = new Float32Array(quadCount * 18);
   // Undisplaced grid coordinates keep per-cell shading glued to its own cell.
   const cells = new Float32Array(quadCount * 12);
@@ -587,6 +588,7 @@ export function terrainGeometry(bytes, width, height, scale, offset) {
     const rowBase = y * width;
     for (let x = 0; x < width; x++) {
       const cell = rowBase + x;
+      topOffsets[cell] = pOff;
       quad(cell, 0, cell, 1, cell, 2, cell, 3);
       if (x + 1 < width && hasWall(cell, cell + 1, 1, 0, 3, 2)) {
         quad(cell, 1, cell + 1, 0, cell + 1, 3, cell, 2);
@@ -596,7 +598,7 @@ export function terrainGeometry(bytes, width, height, scale, offset) {
       }
     }
   }
-  return { positions, cells };
+  return { positions, cells, topOffsets };
 }
 
 // Zoom that shows a square of `span` map cells in the current frame, with some

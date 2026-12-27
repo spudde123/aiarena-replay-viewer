@@ -205,7 +205,7 @@ export function decodeBinaryChunk(buffer) {
   if (bytes[4] !== FORMAT_VERSION) {
     throw new Error(`Unsupported SC2C chunk version: ${bytes[4]}`);
   }
-  if (bytes[5] !== 0) {
+  if (bytes[5] & ~1) {
     throw new Error(`Unsupported SC2C chunk flags: ${bytes[5]}`);
   }
 
@@ -411,6 +411,7 @@ export function decodeBinaryChunk(buffer) {
     throw new Error('Truncated SC2C chunk');
   }
   const frames = new Array(numFrames);
+  let effects = [];
 
   for (let fi = 0; fi < numFrames; fi++) {
     const fid = prevFrameId + rFramesMeta.readSvarint();
@@ -418,6 +419,22 @@ export function decodeBinaryChunk(buffer) {
     prevFrameId = fid;
     prevGameLoop = loop;
     const mflags = rFramesMeta.readU8();
+    if (mflags & 64) {
+      if (!(bytes[5] & 1)) {
+        throw new Error('Missing SC2C effects flag');
+      }
+      effects = [];
+      const count = rFramesMeta.readUvarint();
+      for (let i = 0; i < count; i++) {
+        effects.push([
+          rFramesMeta.readUvarint(),
+          rFramesMeta.readSvarint(),
+          rFramesMeta.readSvarint() / 1000,
+          rFramesMeta.readSvarint() / 1000,
+          rFramesMeta.readSvarint() / 1000,
+        ]);
+      }
+    }
     const creepAvail = Boolean(mflags & 1);
     const creepChanged = Boolean(mflags & 2);
     const detailsAvail = Boolean(mflags & 4);
@@ -1059,6 +1076,7 @@ export function decodeBinaryChunk(buffer) {
         return this._unitsByTag;
       },
       omitted_units: omittedUnits,
+      effects,
       creep_available: creepAvail,
       creep: creepObj,
       activity: actState,

@@ -63,6 +63,24 @@ Positive `--player` perspectives keep raw surface grids but restrict reported
 units. Tracker panels remain omniscient replay analysis, not that player's
 knowledge. Demo surfaces are synthetic.
 
+## Tactical effects
+
+`frontend/effects.js` draws non-pickable ground overlays (matching smoothed
+terrain tiles) for Scanner Sweeps and Liberator target zones, plus instanced
+hexagonal domes for Force Fields. They ignore unit scaling, follow the presented
+capture, and animate strictly from replay `game_loop`. Reported radii are used
+when positive; Base75689 reports zero for spells, so visual guides default to 13
+(Scanner Sweep), 5 (Liberator targeting/active), and 1.5 (Force Field).
+
+On Base75689, observer 0 reports Force Fields as units (owner attributed via
+`replay.tracker.events`) but omits raw/spatial spell effects. Single-pass
+observer baking therefore reconstructs Scanner Sweeps (`replay.game.events`
+confirmed by Orbital Command 50-energy drops, 197-loop duration) and Liberator
+zones (live `LiberatorAG` / `LiberatorMorphtoAG` state paired with
+`replay.game.events` or live `LiberatorAGTarget` orders; omitted if no
+plausible target is known). Native `raw.effects` take precedence when present.
+Game-event ability links are build-gated (currently Base75689).
+
 ## Interpolation
 
 During forward playback of both full timelines and saved clips, unit positions

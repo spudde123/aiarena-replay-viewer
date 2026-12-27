@@ -223,6 +223,7 @@ export function createClipPlayer({
       units: frame.units,
       omitted_units: frame.omitted_units,
       creep: frame.creep,
+      effects: frame.effects,
       creep_available: frame.creep_available,
       visibility: null,
       visibility_available: false,

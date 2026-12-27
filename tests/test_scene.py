@@ -16,8 +16,14 @@ from sc2_remote_viewer.baker import BakeJob
 from sc2_remote_viewer.capture import Sample
 from sc2_remote_viewer.footprints import footprints, presentation_flags
 from sc2_remote_viewer.production import Catalog, Product
+from sc2_remote_viewer.replay_data import ReplayEffectHints, ScanCommand
 from sc2_remote_viewer.sc2_adapter import SC2Adapter
-from sc2_remote_viewer.scene import capture_scene, capture_terrain, grid
+from sc2_remote_viewer.scene import (
+    ObserverEffectTracker,
+    capture_scene,
+    capture_terrain,
+    grid,
+)
 from sc2_remote_viewer.server import create_app
 from sc2_remote_viewer.timeline import TimelineStore
 from sc2_remote_viewer.units import capture_units
@@ -370,6 +376,149 @@ def test_terrain_height_encoding_and_static_type_ownership():
     assert value["coordinates"] == "x_east_y_north_z_up"
     assert value["types"][0] == (48, "Marine", False)
     assert value["playable"] == (0, 0, 2, 2)
+
+
+def test_supported_spell_positions_and_visible_force_fields():
+    value = raw.ObservationRaw()
+    scan = value.effects.add(effect_id=6, owner=2, radius=13.0)
+    scan.pos.add(x=10.125, y=8)
+    scan.pos.add(x=12, y=6)
+    scan.pos.add(x=float("nan"), y=6)
+    scan.pos.add(y=3)
+    value.effects.add(effect_id=9, owner=1).pos.add(x=9, y=5)
+    # Unsupported effects (e.g. Psi Storm = 1, unknown = 777) are skipped.
+    value.effects.add(effect_id=1, owner=1).pos.add(x=5, y=5)
+    value.effects.add(effect_id=777).pos.add(x=1, y=2)
+    ff_tag = (1 << 32) | (244 << 18) | 1
+    for tag, display in ((ff_tag, raw.Visible), (ff_tag + 1, raw.Snapshot)):
+        field = value.units.add(
+            tag=tag, unit_type=135, owner=16, radius=1.5, display_type=display
+        )
+        field.pos.CopyFrom(common.Point(x=7, y=12, z=10))
+    scene = capture_scene(value, None, force_field_owners={ff_tag & 0xFFFFFFFF: 1})
+    assert scene.units == ()
+    assert scene.effects == (
+        (6, 2, 10.125, 8, 13.0),
+        (6, 2, 12, 6, 13.0),
+        (9, 1, 9, 5, 0),
+        (135, 1, 7, 12, 1.5),
+    )
+
+
+def test_observer_effect_tracker_reconstructs_scans_and_liberator_zones():
+    oc_low = (10 << 18) | 1
+    oc_tag = (1 << 32) | oc_low
+    lib_low = (20 << 18) | 1
+    lib_tag = (1 << 32) | lib_low
+    live_lib_low = (21 << 18) | 1
+    live_lib_tag = (1 << 32) | live_lib_low
+
+    hints = ReplayEffectHints(
+        force_field_owners=(),
+        liberator_morphs=((lib_low, (130,)),),
+        scan_commands=(
+            # Command on exact bake step boundary (64) executes on 65.
+            ScanCommand(64, 1, 50.0, 60.0, (oc_low,)),
+            # Second scan on the same step should be rejected (OC only spent 50).
+            ScanCommand(64, 1, 55.0, 65.0, (oc_low,)),
+        ),
+        liberator_commands=((lib_low, ((128, 32.0, 44.0),)),),
+    )
+    tracker = ObserverEffectTracker(hints)
+
+    def make_oc(energy):
+        return (
+            oc_tag,
+            raw.Unit(
+                tag=oc_tag,
+                unit_type=132,
+                owner=1,
+                energy=energy,
+                display_type=raw.Visible,
+                pos=common.Point(x=10, y=10, z=8),
+            ),
+        )
+
+    def make_lib(tag, unit_type, pos, orders=()):
+        u = raw.Unit(
+            tag=tag,
+            unit_type=unit_type,
+            owner=1,
+            display_type=raw.Visible,
+            pos=common.Point(x=pos[0], y=pos[1], z=10),
+        )
+        for ab, pt in orders:
+            o = u.orders.add(ability_id=ab)
+            if pt is not None:
+                o.target_world_space_pos.CopyFrom(common.Point(x=pt[0], y=pt[1], z=10))
+        return (tag, u)
+
+    # Loop 64: scan command hasn't taken effect yet (still 80 energy).
+    assert tracker.update(64, [make_oc(80.0)], ()) == ()
+    # Repeated observation at the same loop is idempotent.
+    assert tracker.update(64, [make_oc(80.0)], ()) == ()
+
+    # Loop 72: OC energy dropped by ~50 -> first scan confirmed, second rejected.
+    fx72 = tracker.update(
+        72,
+        [
+            make_oc(30.2),
+            make_lib(live_lib_tag, 689, (70, 70), [(2558, (74.0, 72.0))]),
+        ],
+        (),
+    )
+    assert fx72 == ((6, 1, 50.0, 60.0, 0),)
+
+    # Loop 136: both Liberators are LiberatorAG (morphing -> kind 8).
+    fx136 = tracker.update(
+        136,
+        [
+            make_oc(32.5),
+            make_lib(lib_tag, 734, (30, 40), [(2554, None)]),
+            make_lib(live_lib_tag, 734, (70, 70), [(2554, None)]),
+        ],
+        (),
+    )
+    assert fx136 == (
+        (6, 1, 50.0, 60.0, 0),
+        (8, 1, 32.0, 44.0, 0),
+        (8, 1, 74.0, 72.0, 0),
+    )
+
+    # Loop 200: Liberators finish morphing (no 2554 order -> kind 9).
+    fx200 = tracker.update(
+        200,
+        [
+            make_oc(34.7),
+            make_lib(lib_tag, 734, (30, 40)),
+            make_lib(live_lib_tag, 734, (70, 70)),
+        ],
+        (),
+    )
+    assert fx200 == (
+        (6, 1, 50.0, 60.0, 0),
+        (9, 1, 32.0, 44.0, 0),
+        (9, 1, 74.0, 72.0, 0),
+    )
+
+    # Loop 264 (> 64 + 197): scan expired; live_lib undeployed back to 689.
+    fx264 = tracker.update(
+        264,
+        [
+            make_oc(37.0),
+            make_lib(lib_tag, 734, (30, 40)),
+            make_lib(live_lib_tag, 689, (70, 70)),
+        ],
+        (),
+    )
+    assert fx264 == ((9, 1, 32.0, 44.0, 0),)
+
+    # Native raw effects take precedence over reconstructed ones.
+    native = ((9, 1, 33.0, 45.0, 5.0),)
+    assert (
+        tracker.update(272, [make_oc(37.3), make_lib(lib_tag, 734, (30, 40))], native)
+        == native
+    )
 
 
 def test_raw_scene_visibility_cargo_neutrals_vitals_and_immutability():

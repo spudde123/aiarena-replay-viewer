@@ -179,6 +179,7 @@ def capture_observation_scene(
     *,
     visible_map=None,
     ordered_visible=None,
+    force_field_owners=None,
 ) -> "Scene":
     """Optional creep cannot prevent otherwise valid raw unit capture."""
     if terrain.creep_source != "feature_minimap":
@@ -187,6 +188,7 @@ def capture_observation_scene(
             catalog,
             visible_map=visible_map,
             ordered_visible=ordered_visible,
+            force_field_owners=force_field_owners,
         )
     creep = feature_minimap_creep(
         observation.feature_layer_data.minimap_renders.creep,
@@ -199,6 +201,7 @@ def capture_observation_scene(
         creep_override=creep,
         visible_map=visible_map,
         ordered_visible=ordered_visible,
+        force_field_owners=force_field_owners,
     )
 
 
@@ -214,6 +217,43 @@ class Scene:
     units: tuple
     creep: Grid | None
     omitted: int = 0
+    # (effect ID, owner, x, y, radius); zero means SC2 supplied no positive radius.
+    effects: tuple[tuple[int, int, float, float, float], ...] = ()
+
+
+FORCE_FIELD = 135  # Raw unit type, not a protocol EffectId.
+SCANNER_SWEEP = 6
+LIBERATOR_TARGETING = 8
+LIBERATOR_ACTIVE = 9
+SPELLS = {SCANNER_SWEEP, LIBERATOR_TARGETING, LIBERATOR_ACTIVE}
+
+# Fallback SC2 stable IDs when runtime catalog metadata is absent.
+ORBITAL_COMMAND_TYPE = 132
+LIBERATOR_TYPE = 689
+LIBERATOR_AG_TYPE = 734
+LIBERATOR_MORPH_TO_AG_ABILITY = 2554
+LIBERATOR_AG_TARGET_ABILITY = 2558
+
+# Measured on Base75689 (step=1): scan at loop L appears on L+1..L+197.
+SCAN_DURATION_LOOPS = 197
+OC_ENERGY_PER_LOOP = 0.7875 / 22.4
+MAX_LIBERATOR_TARGET_DISTANCE = 16.0
+
+
+def spell_rows(raw):
+    for effect in raw.effects:
+        if effect.effect_id not in SPELLS:
+            continue
+        radius = effect.radius if finite(effect.radius) and effect.radius > 0 else 0
+        for p in effect.pos:
+            if p.HasField("x") and p.HasField("y") and finite(p.x) and finite(p.y):
+                yield (
+                    effect.effect_id,
+                    effect.owner,
+                    round(p.x, 3),
+                    round(p.y, 3),
+                    round(radius, 3),
+                )
 
 
 def finite(value):
@@ -228,6 +268,7 @@ def capture_scene(
     creep_override: Grid | None | EllipsisType = ...,
     visible_map=None,
     ordered_visible=None,
+    force_field_owners=None,
 ) -> Scene:
     visible = (
         visible_map
@@ -241,6 +282,7 @@ def capture_scene(
     loaded = {p.tag for u in visible.values() for p in u.passengers}
     if ordered_visible is None:
         ordered_visible = sorted(visible.items())
+    effects = list(spell_rows(raw))
     rows, omitted = [], 0
     for tag, u in ordered_visible:
         if (
@@ -249,6 +291,21 @@ def capture_scene(
             or not all(u.pos.HasField(axis) for axis in ("x", "y", "z"))
             or not all(finite(v) for v in (u.pos.x, u.pos.y, u.pos.z))
         ):
+            continue
+        if u.unit_type == FORCE_FIELD:
+            radius = u.radius if finite(u.radius) and u.radius > 0 else 0
+            owner = u.owner
+            if force_field_owners and owner in (0, 16):
+                owner = force_field_owners.get(tag & 0xFFFFFFFF, owner)
+            effects.append(
+                (
+                    FORCE_FIELD,
+                    owner,
+                    round(u.pos.x, 3),
+                    round(u.pos.y, 3),
+                    round(radius, 3),
+                )
+            )
             continue
         if len(rows) >= max_units:
             omitted += 1
@@ -314,4 +371,184 @@ def capture_scene(
         if creep_override is ...
         else creep_override
     )
-    return Scene(tuple(rows), creep, omitted)
+    return Scene(tuple(rows), creep, omitted, tuple(sorted(effects)))
+
+
+class ObserverEffectTracker:
+    """Single-pass observer reconstruction for Scanner Sweeps and Liberator zones.
+
+    Base75689 observer 0 reports Force Fields natively as units, but omits raw
+    spell effects. This combines replay archive commands with live observer unit
+    state (Orbital Command energy drops and LiberatorAG morph/order state), while
+    preferring native raw.effects whenever SC2 reports them.
+    """
+
+    def __init__(self, hints=None, catalog=None):
+        self.catalog = catalog
+        self.lib_morphs: dict[int, tuple[int, ...]] = (
+            dict(hints.liberator_morphs) if hints else {}
+        )
+        self.lib_cmds: dict[int, tuple[tuple[int, float, float], ...]] = (
+            dict(hints.liberator_commands) if hints else {}
+        )
+        self.scan_cmds = hints.scan_commands if hints else ()
+        self._scan_idx = 0
+        self._active_scans: list[tuple[int, int, float, float]] = []
+        self._prev_loop: int | None = None
+        self._prev_oc_energy: dict[int, float] = {}
+        self._live_lib_order: dict[int, tuple[float, float]] = {}
+        self._active_lib_target: dict[int, tuple[float, float]] = {}
+        self._cached_loop: int | None = None
+        self._cached_effects: tuple[tuple[int, int, float, float, float], ...] = ()
+
+    def _unit_name(self, unit_type: int) -> str:
+        product = self.catalog.unit(unit_type) if self.catalog else None
+        return product.name.casefold() if product else ""
+
+    def update(
+        self,
+        loop: int,
+        ordered_visible,
+        native_effects: tuple[tuple[int, int, float, float, float], ...],
+    ) -> tuple[tuple[int, int, float, float, float], ...]:
+        if loop == self._cached_loop:
+            return self._cached_effects
+
+        cur_oc_energy: dict[int, float] = {}
+        cur_oc_owner: dict[int, int] = {}
+        live_ag_tags: set[int] = set()
+        lib_effects: list[tuple[int, int, float, float, float]] = []
+
+        for tag, u in ordered_visible:
+            low = tag & 0xFFFFFFFF
+            name = self._unit_name(u.unit_type)
+            if u.unit_type == ORBITAL_COMMAND_TYPE or name == "orbitalcommand":
+                if u.HasField("energy") and finite(u.energy):
+                    cur_oc_energy[low] = u.energy
+                    cur_oc_owner[low] = u.owner
+            elif u.unit_type == LIBERATOR_TYPE or name == "liberator":
+                self._active_lib_target.pop(low, None)
+                for order in u.orders:
+                    if (
+                        order.ability_id == LIBERATOR_AG_TARGET_ABILITY
+                        and order.HasField("target_world_space_pos")
+                    ):
+                        tp = order.target_world_space_pos
+                        if finite(tp.x) and finite(tp.y):
+                            self._live_lib_order[low] = (
+                                round(tp.x, 3),
+                                round(tp.y, 3),
+                            )
+            elif u.unit_type == LIBERATOR_AG_TYPE or name == "liberatorag":
+                live_ag_tags.add(low)
+                if low not in self._active_lib_target:
+                    resolved = self._resolve_liberator_target(low, loop, u)
+                    if resolved is not None:
+                        self._active_lib_target[low] = resolved
+                target = self._active_lib_target.get(low)
+                if target is not None:
+                    kind = (
+                        LIBERATOR_TARGETING
+                        if any(
+                            o.ability_id == LIBERATOR_MORPH_TO_AG_ABILITY
+                            for o in u.orders
+                        )
+                        else LIBERATOR_ACTIVE
+                    )
+                    lib_effects.append((kind, u.owner, target[0], target[1], 0))
+
+        for stale in list(self._active_lib_target):
+            if stale not in live_ag_tags:
+                del self._active_lib_target[stale]
+
+        scan_effects = self._update_scans(loop, cur_oc_energy, cur_oc_owner)
+
+        has_native_scan = any(e[0] == SCANNER_SWEEP for e in native_effects)
+        has_native_lib = any(
+            e[0] in (LIBERATOR_TARGETING, LIBERATOR_ACTIVE) for e in native_effects
+        )
+        merged = list(native_effects)
+        if not has_native_scan:
+            merged.extend(scan_effects)
+        if not has_native_lib:
+            merged.extend(lib_effects)
+
+        result = tuple(sorted(merged))
+        self._prev_loop = loop
+        self._prev_oc_energy = cur_oc_energy
+        self._cached_loop = loop
+        self._cached_effects = result
+        return result
+
+    def _resolve_liberator_target(
+        self, low: int, loop: int, u
+    ) -> tuple[float, float] | None:
+        ux = u.pos.x if u.HasField("pos") and finite(u.pos.x) else None
+        uy = u.pos.y if u.HasField("pos") and finite(u.pos.y) else None
+
+        def plausible(tx: float, ty: float) -> bool:
+            if ux is None or uy is None:
+                return True
+            return math.hypot(tx - ux, ty - uy) <= MAX_LIBERATOR_TARGET_DISTANCE
+
+        morphs = [m for m in self.lib_morphs.get(low, ()) if m <= loop]
+        cutoff = morphs[-1] if morphs else loop
+        cmds = self.lib_cmds.get(low, ())
+        for cloop, tx, ty in reversed(cmds):
+            if cloop <= cutoff and plausible(tx, ty):
+                return (tx, ty)
+        live = self._live_lib_order.get(low)
+        if live is not None and plausible(*live):
+            return live
+        return None
+
+    def _update_scans(
+        self,
+        loop: int,
+        cur_oc_energy: dict[int, float],
+        cur_oc_owner: dict[int, int],
+    ) -> list[tuple[int, int, float, float, float]]:
+        dt = max(1, loop - self._prev_loop) if self._prev_loop is not None else 0
+        budget: dict[int, int] = {}
+        for low, ce in cur_oc_energy.items():
+            pe = self._prev_oc_energy.get(low)
+            if pe is not None:
+                spent = pe + OC_ENERGY_PER_LOOP * dt - ce
+                budget[low] = max(0, int((spent + 5.0) // 50))
+            elif self._prev_loop is not None and ce < 10.0:
+                # Newly morphed Orbital Command starts at 50 energy and spent it.
+                budget[low] = 1
+        for low, pe in self._prev_oc_energy.items():
+            if low not in cur_oc_energy and pe >= 49.5:
+                budget[low] = max(1, int(pe // 50))
+
+        # A command at loop L executes on L+1, so energy drops on loops > L.
+        while (
+            self._scan_idx < len(self.scan_cmds)
+            and self.scan_cmds[self._scan_idx].loop < loop
+        ):
+            cmd = self.scan_cmds[self._scan_idx]
+            self._scan_idx += 1
+            if cmd.loop + SCAN_DURATION_LOOPS < loop:
+                continue
+            candidates = [
+                t
+                for t in cmd.selected
+                if budget.get(t, 0) > 0 and cur_oc_owner.get(t) in (None, cmd.owner)
+            ]
+            if not cmd.selected:
+                candidates = [
+                    t
+                    for t, owner in cur_oc_owner.items()
+                    if owner == cmd.owner and budget.get(t, 0) > 0
+                ]
+            if candidates:
+                budget[candidates[0]] -= 1
+                self._active_scans.append(
+                    (cmd.loop + SCAN_DURATION_LOOPS, cmd.owner, cmd.x, cmd.y)
+                )
+
+        self._active_scans = [item for item in self._active_scans if item[0] >= loop]
+        return [
+            (SCANNER_SWEEP, owner, x, y, 0) for _, owner, x, y in self._active_scans
+        ]

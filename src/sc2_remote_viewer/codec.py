@@ -752,6 +752,8 @@ def encode_binary_chunk(
 
     prev_frame_id = 0
     prev_game_loop = start_loop
+    prev_effects = ()
+    has_effects = False
     prev_u: dict[int, tuple] = {}
     prev_vel: dict[int, tuple[int, int]] = {}
     prev_d: dict[int, tuple] = {}
@@ -801,8 +803,10 @@ def encode_binary_chunk(
             write_activity(cur_act, prev_act if fi > 0 else None)
             prev_act = cur_act
 
+        effects = fr.get("effects", ())
         mflags = (
-            (1 if creep_avail else 0)
+            (64 if effects != prev_effects else 0)
+            | (1 if creep_avail else 0)
             | (2 if creep_changed else 0)
             | (4 if details_avail else 0)
             | (8 if has_err else 0)
@@ -810,6 +814,15 @@ def encode_binary_chunk(
             | (32 if act_changed else 0)
         )
         s_frames_meta.append(mflags)
+        if effects != prev_effects:
+            has_effects = True
+            prev_effects = effects
+            _encode_uvarint(s_frames_meta, len(effects))
+            for kind, owner, x, y, radius in effects:
+                _encode_uvarint(s_frames_meta, kind)
+                _encode_svarint(s_frames_meta, owner)
+                for value in (x, y, radius):
+                    _encode_svarint(s_frames_meta, round(value * 1000))
         if has_err:
             _encode_uvarint(s_frames_meta, intern_str(details_error))
         if has_omit:
@@ -1194,7 +1207,7 @@ def encode_binary_chunk(
     )
     out = bytearray(CHUNK_MAGIC)
     out.append(CHUNK_FORMAT_VERSION)
-    out.append(0)
+    out.append(int(has_effects))
     _encode_uvarint(out, index)
     _encode_svarint(out, start_loop)
     _encode_svarint(out, end_loop)
@@ -1218,7 +1231,7 @@ def decode_binary_chunk(
         raise ValueError("Invalid SC2C chunk magic")
     if view[4] != CHUNK_FORMAT_VERSION:
         raise ValueError(f"Unsupported SC2C chunk version: {view[4]}")
-    if view[5] != 0:
+    if view[5] & ~1:
         raise ValueError(f"Unsupported SC2C chunk flags: {view[5]}")
 
     hdr = _Reader(view, 6)
@@ -1478,6 +1491,7 @@ def decode_binary_chunk(
     act_state: dict | None = None
     act_prod: dict[tuple[int, int], dict] = {}
     act_inv: dict[tuple[int, int], dict] = {}
+    effects: list[list] = []
     prev_creep_packed: tuple[int, int, bytes] | None = None
     creep_pub: dict | None = None
 
@@ -1489,6 +1503,17 @@ def decode_binary_chunk(
         prev_frame_id = fid
         prev_game_loop = loop
         mflags = r_frames_meta.read_u8()
+        if mflags & 64:
+            if not view[5] & 1:
+                raise ValueError("Missing SC2C effects flag")
+            effects = [
+                [
+                    r_frames_meta.read_uvarint(),
+                    r_frames_meta.read_svarint(),
+                    *(_from_milli(r_frames_meta.read_svarint()) for _ in range(3)),
+                ]
+                for _ in range(r_frames_meta.read_uvarint())
+            ]
         creep_avail = bool(mflags & 1)
         creep_changed = bool(mflags & 2)
         details_avail = bool(mflags & 4)
@@ -1896,6 +1921,7 @@ def decode_binary_chunk(
                 "frame_id": fid,
                 "game_loop": loop,
                 "omitted_units": omitted_units,
+                "effects": effects,
                 "creep_available": creep_avail,
                 "creep": creep_pub,
                 "activity": act_state,
@@ -1985,6 +2011,7 @@ class ChunkBuilder:
                 "frame_id": frame_id,
                 "game_loop": loop,
                 "omitted_units": sample.scene.omitted,
+                "effects": sample.scene.effects,
                 "creep_available": creep is not None,
                 "creep_packed": creep_packed,
                 "details_available": details_available,
@@ -2130,6 +2157,7 @@ def slice_compact_frames(
                 "frame_id": fid,
                 "game_loop": loop,
                 "omitted_units": raw.get("omitted_units", 0),
+                "effects": raw.get("effects", []),
                 "creep_available": bool(raw.get("creep_available", False)),
                 "details_available": bool(raw.get("details_available", False)),
                 "details_error": raw.get("details_error"),

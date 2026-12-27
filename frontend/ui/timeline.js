@@ -231,6 +231,7 @@ export function decodeChunk(chunk) {
         return this._unitsByTag;
       },
       omitted_units: raw.omitted_units || 0,
+      effects: raw.effects ?? [],
       creep_available: Boolean(raw.creep_available),
       creep,
       activity,
@@ -989,6 +990,7 @@ export class TimelinePlayer {
       units: frame.units,
       omitted_units: frame.omitted_units,
       creep: frame.creep,
+      effects: frame.effects,
       creep_available: frame.creep_available,
       visibility: null,
       visibility_available: false,
@@ -1004,6 +1006,7 @@ export class TimelinePlayer {
           units: nextFrame.units,
           omitted_units: nextFrame.omitted_units,
           creep: nextFrame.creep,
+          effects: nextFrame.effects,
           creep_available: nextFrame.creep_available,
           visibility: null,
           visibility_available: false,
